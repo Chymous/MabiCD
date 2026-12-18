@@ -1,0 +1,17 @@
+# Build output
+/target
+/dist
+*.exe
+*.zip
+*.pdb
+
+# Local only: test data, personal settings, notes and scripts
+/.dev
+/analysis
+/tools
+/build-release.ps1
+*.lnk
+log.txt
+/.vscode
+/.idea
+/release
