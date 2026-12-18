@@ -4,6 +4,10 @@ A light Windows overlay for Mabinogi. It watches skill slots on your screen and 
 their cooldowns wherever you want, with flashes, sounds and early warnings.
 Written in Rust, one exe, nothing to install.
 
+![MabiCD in the game: cooldowns in rows under the character, buff reminders on the left](docs/overlay.png)
+
+*In the game: skill cooldowns grouped in rows, buff reminders in a column. Other players blacked out.*
+
 ![Skills page: every watched skill with its own style](docs/skills.png)
 
 ## What it does and doesn't do
