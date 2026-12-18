@@ -4,6 +4,9 @@ Cooldown and buff overlay for Mabinogi, for Windows. You pick skill slots on you
 MabiCD shows their cooldowns where you want them. It can also flash, play a sound or say the
 skill's name when one is ready.
 
+
+UI is ai generated slop will fix sometime idk when
+
 ![MabiCD in the game](docs/overlay.png)
 
 My own setup. Other players are blacked out.
