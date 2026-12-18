@@ -65,6 +65,13 @@ impl Ui {
                 if button(ui, &p, "Select all").clicked() {
                     self.select_all();
                 }
+                ui.add_space(20.0);
+                ui.label("Grid");
+                let mut g = self.cfg.grid_lines as f32;
+                ui.allocate_ui(egui::vec2(190.0, 30.0), |ui| {
+                    slider(ui, &p, &mut g, 0.0..=400.0, 10.0, |v| if v == 0.0 { "Off".into() } else { format!("{v:.0} px") });
+                });
+                self.cfg.grid_lines = g as i32;
             });
             self.canvas(ui, ctx, screen);
         });
@@ -119,10 +126,28 @@ impl Ui {
         let (full, resp) = ui.allocate_exact_size(egui::vec2(w, size.y), Sense::click_and_drag());
         let area = egui::Rect::from_center_size(full.center(), size);
         let paint = ui.painter().with_clip_rect(area);
-        paint.rect_filled(area, 4.0_f32, p.inset);
+        // Square corners: the picture of the screen is square, and a rounded border
+        // clipped to it leaves only bits of its corners.
+        paint.rect_filled(area, 0.0_f32, p.inset);
         let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
         if let Some(b) = self.layout.background.as_ref().filter(|_| self.layout.show_background) {
             paint.image(b.id(), area, uv, Color32::from_gray(150));
+        }
+        // Faint lines every so many screen pixels, counted out from the centre.
+        let step = self.cfg.grid_lines as f32 * f;
+        if self.cfg.grid_lines > 0 && step >= 4.0 {
+            let line = Stroke::new(1.0_f32, p.line_strong.gamma_multiply(0.35));
+            let c = area.center();
+            for k in 1..=((size.x / 2.0 / step) as i32) {
+                for x in [c.x - k as f32 * step, c.x + k as f32 * step] {
+                    paint.vline(x, area.y_range(), line);
+                }
+            }
+            for k in 1..=((size.y / 2.0 / step) as i32) {
+                for y in [c.y - k as f32 * step, c.y + k as f32 * step] {
+                    paint.hline(area.x_range(), y, line);
+                }
+            }
         }
         for t in [0.5] {
             let line = Stroke::new(1.0_f32, p.line_strong);
@@ -176,7 +201,7 @@ impl Ui {
             let t = "Your overlays appear here once you add a skill.";
             paint.text(area.center(), Align2::CENTER_CENTER, t, theme::regular(14.0), p.secondary);
         }
-        paint.rect_stroke(area, 4.0_f32, Stroke::new(1.0_f32, p.line_strong));
+        paint.rect_stroke(area.shrink(0.5), 0.0_f32, Stroke::new(1.0_f32, p.line_strong));
 
         let on_screen = |m: egui::Pos2| ((m.x - area.left()) / f + screen.x as f32, (m.y - area.top()) / f + screen.y as f32);
         if self.layout.grab.is_some() {
@@ -622,16 +647,42 @@ impl Ui {
                 remove = button(ui, &p, "Remove group").clicked();
             });
             ui.label(RichText::new("Skills in this group").size(13.5));
+            let names: Vec<(u64, String)> = self.profile.groups.iter().map(|g| (g.id, g.name.clone())).collect();
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                for t in &mut self.profile.trackers {
-                    let on = t.display.group == g.id;
-                    if chip(ui, &p, &t.name, on) {
-                        t.display.group = if on { 0 } else { g.id };
+                for t in self.profile.trackers.iter_mut().filter(|t| t.display.group == g.id) {
+                    if chip_response(ui, &p, &format!("{}  \u{00D7}", t.name), true).on_hover_text("Take it out of the group").clicked() {
+                        t.display.group = 0;
                     }
                 }
+                // Stays open, so several can be added in a row.
+                let add = button(ui, &p, "+ Add a skill");
+                let id = ui.make_persistent_id(("add to group", g.id));
+                if add.clicked() {
+                    ui.memory_mut(|m| m.toggle_popup(id));
+                }
+                egui::popup::popup_below_widget(ui, id, &add, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                    ui.set_min_width(240.0);
+                    let mut any = false;
+                    egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
+                        for t in self.profile.trackers.iter_mut().filter(|t| t.display.group != g.id) {
+                            any = true;
+                            let other = names.iter().find(|n| n.0 == t.display.group).map(|n| n.1.as_str());
+                            let text = match other {
+                                Some(n) => format!("{}   (in {n})", t.name),
+                                None => t.name.clone(),
+                            };
+                            if ui.add(egui::Button::new(RichText::new(text).size(13.0)).frame(false).min_size(egui::vec2(230.0, 26.0))).clicked() {
+                                t.display.group = g.id;
+                            }
+                        }
+                    });
+                    if !any {
+                        ui.label("Every skill is already in this group.");
+                    }
+                });
             });
-            explain(ui, &p, "Click to add or remove. Their order is the order of the Skills page.");
+            explain(ui, &p, "Click a skill to take it out. Their order is the order of the Skills page.");
             divider(ui, &p);
             // Centring is by the whole group as it is drawn, wherever its anchor is.
             let sizes: Vec<(i32, i32)> = self.profile.trackers.iter().filter(|t| t.enabled && t.display.group == g.id).map(icon_of).collect();
@@ -712,6 +763,13 @@ fn position(ui: &mut egui::Ui, p: &Pal, x: &mut i32, y: &mut i32, s: Rect, (ox, 
     field(ui, p, "Position", |ui| {
         ui.add(egui::DragValue::new(x).prefix("x ").range(s.x - 500..=s.x + s.w + 500));
         ui.add(egui::DragValue::new(y).prefix("y ").range(s.y - 500..=s.y + s.h + 500));
+        for (text, d) in [("\u{2190}", (-1, 0)), ("\u{2192}", (1, 0)), ("\u{2191}", (0, -1)), ("\u{2193}", (0, 1))] {
+            if button(ui, p, text).clicked() {
+                (*x, *y) = (*x + d.0, *y + d.1);
+            }
+        }
+    });
+    field(ui, p, "Centre", |ui| {
         if button(ui, p, "Centre across").clicked() {
             *x = s.x + (s.w - w) / 2 - ox;
         }

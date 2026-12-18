@@ -28,7 +28,8 @@ may be against the game's terms of service, so use it at your own risk.
 - On the Layout page you drag overlays around on a picture of your screen. Drag a box,
   Ctrl+click or press Ctrl+A to select several, then move, resize, line up, centre or group
   them, or change their opacity, all at once. Overlays snap to each other's edges, and the
-  arrow keys move them by a pixel.
+  arrow keys or the arrow buttons move them by a pixel. A faint grid helps you line things
+  up; you set how far apart its lines are.
 - Groups are rows, columns or grids. They re-centre as skills come and go and can be sorted by
   time left.
 - If a bar moves or you change resolution, it finds your slots again and fits the layout to

@@ -466,6 +466,8 @@ pub struct AppCfg {
     /// Size of the box the picker offers where it finds no slot; 0 = the usual size of
     /// the skills already added.
     pub slot_size: i32,
+    /// Spacing of the faint lines on the Layout page, in screen pixels; 0 = none.
+    pub grid_lines: i32,
 }
 impl Default for AppCfg {
     fn default() -> Self {
@@ -482,6 +484,7 @@ impl Default for AppCfg {
             screen_guard: true,
             delay_ms: 0,
             slot_size: 0,
+            grid_lines: 100,
         }
     }
 }

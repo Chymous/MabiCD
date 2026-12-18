@@ -1,4 +1,4 @@
-MabiCD 1.0.1
+MabiCD 1.0.2
 Cooldown and buff overlay for Mabinogi
 
 MabiCD shows your skill cooldowns and buff timers where you want them on screen, and can
@@ -38,6 +38,10 @@ Layout page
 - With several selected you can give them one size or opacity, line them up with a set
   gap, centre them, or turn them into a row or column group.
 - "Snap to other overlays" lines up edges while you drag.
+- The arrow buttons next to a position move it 1 pixel.
+- The Grid slider sets how far apart the faint grid lines are, or turns them off.
+- In a group, "+ Add a skill" opens a list to pick from. Click a skill in the group to
+  take it out.
 - No slot found when adding a skill? Scroll to size the box. Its usual size is in
   Settings > Overlay > Slot size (automatic: the size of your skills so far).
 
