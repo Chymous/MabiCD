@@ -1,19 +1,19 @@
-MabiCD 1.0.0
+MabiCD 1.0.1
 Cooldown and buff overlay for Mabinogi
 
-MabiCD watches your skill slots and buff window and shows countdowns, flashes and
-voice alerts wherever you put them. It only looks at the screen: it doesn't read game
-memory, touch the game files or press keys for you. It only goes online to check GitHub
-for a new version when it starts.
+MabiCD shows your skill cooldowns and buff timers where you want them on screen, and can
+warn you with a sound or a voice. It works from screenshots of the slots you pick. It
+doesn't read game memory or press keys. It goes online once at start, to check GitHub for
+a new version.
 
-Unofficial, not made by or connected to Nexon. Third-party tools may be against the
-game's terms of service. Use it at your own risk.
+Not made by or connected to Nexon. Third-party tools may be against the game's terms of
+service, so use it at your own risk.
 
 
 GETTING STARTED
 
 1. Run Mabinogi in borderless or windowed mode (not exclusive fullscreen).
-2. Unzip this folder anywhere and double-click MabiCD.exe. Nothing to install.
+2. Unzip this folder anywhere and double-click MabiCD.exe.
    Windows may warn that the app is unrecognised: More info > Run anyway.
 3. A settings window opens and an icon appears in the tray (bottom right).
 
@@ -34,8 +34,9 @@ Buffs
 Layout page
 - Drag across empty space or Ctrl+click to select several overlays, then drag one
   to move them all. Arrow keys move the selection 1 pixel (Shift: 10).
-- With several selected: one size for all, line them up with a set spacing, centre
-  them, or make a row or column group of them.
+- Ctrl+A or "Select all" selects every overlay.
+- With several selected you can give them one size or opacity, line them up with a set
+  gap, centre them, or turn them into a row or column group.
 - "Snap to other overlays" lines up edges while you drag.
 - No slot found when adding a skill? Scroll to size the box. Its usual size is in
   Settings > Overlay > Slot size (automatic: the size of your skills so far).
@@ -54,6 +55,7 @@ Ctrl+Alt+S   settings
 IF SOMETHING IS OFF
 
 - Overlays all black: the game is in exclusive fullscreen. Use borderless.
+- Overlays gone: you may have pressed Ctrl+Alt+H. Press it again.
 - Moved a skill bar: "Find moved slots" under the skill list.
 - Moved the buff window: Buffs > "Select it again".
 - Changed resolution: the Layout page offers to fit everything.

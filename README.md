@@ -1,64 +1,65 @@
 # MabiCD
 
-A light Windows overlay for Mabinogi. It watches skill slots on your screen and shows
-their cooldowns wherever you want, with flashes, sounds and early warnings.
-Written in Rust, one exe, nothing to install.
+Cooldown and buff overlay for Mabinogi, for Windows. You pick skill slots on your screen and
+MabiCD shows their cooldowns where you want them. It can also flash, play a sound or say the
+skill's name when one is ready.
 
-![MabiCD in the game: cooldowns in rows under the character, buff reminders on the left](docs/overlay.png)
+![MabiCD in the game](docs/overlay.png)
 
-*In the game: skill cooldowns grouped in rows, buff reminders in a column. Other players blacked out.*
+My own setup. Other players are blacked out.
 
-![Skills page: every watched skill with its own style](docs/skills.png)
+![Skills page](docs/skills.png)
 
-## What it does and doesn't do
+It only takes screenshots of the slots you picked. It doesn't read game memory, open the game
+process or send input. It goes online once at start, to check GitHub for a new version.
 
-It takes pictures of the small screen areas you pick and draws its own windows.
-It does not read game memory, open the game process or send input. The only network use is a check for new versions on GitHub when it starts.
-
-Unofficial and not affiliated with or endorsed by Nexon. Mabinogi and its logo belong to
-Nexon. Third-party tools may be against the game's terms of service. Use it at your own risk.
+Not made by or affiliated with Nexon. Mabinogi and its logo belong to Nexon. Third-party tools
+may be against the game's terms of service, so use it at your own risk.
 
 ## Features
 
-- **Overlays anywhere**, any size and opacity. Clicks pass through to the game when locked.
-- **Live slot or clean icon**, with a radial or bar sweep, countdown text, darkening, grey-out,
-  pulse before it ends, flash and border when ready.
-- **Layout page**: drag the overlays on a picture of your screen, or straight in the game.
-  Select several (drag a box, Ctrl+click or Ctrl+A) to move, resize, change opacity, line up,
-  centre or group them at once. Snaps to other overlays, arrow keys move by a pixel.
-- **Groups**: rows, columns or grids that re-centre as skills come and go, sorted by time left.
-- **Any resolution**: finds your skill slots again after a bar moved or the resolution changed,
-  and fits the layout to the new size.
-- **Reads the game's own countdown number**, pixel-exact, on any icon however dark or bright.
-  That number decides when a skill is on cooldown, so there is nothing to tune.
-- **Alerts** when a skill is ready or a few seconds before: sound, your own .wav, or voice.
-- **Auto-hide** when another program is in front, or while the inventory or auction house is open.
-- **Profiles** for each arcana, with a hotkey to switch, and export/import for sharing.
-- **Buffs page**: select the game's buff window once and tick the buffs to track. It reads the time
-  each one has left ("1 min 30 sec") straight from the window, warns before it runs out, flashes
-  and keeps reminding you while one is missing. The window can sit in a corner.
-- Hotkeys, tray icon, start with Windows, light and dark themes.
+- Overlays can go anywhere on screen, at any size and opacity. Once locked, clicks go through
+  to the game.
+- An overlay can show a copy of the slot or the plain icon, with a radial or bar sweep and the
+  time left. It can also darken, grey out, pulse before the end, or flash when ready.
+- On the Layout page you drag overlays around on a picture of your screen. Drag a box,
+  Ctrl+click or press Ctrl+A to select several, then move, resize, line up, centre or group
+  them, or change their opacity, all at once. Overlays snap to each other's edges, and the
+  arrow keys move them by a pixel.
+- Groups are rows, columns or grids. They re-centre as skills come and go and can be sorted by
+  time left.
+- If a bar moves or you change resolution, it finds your slots again and fits the layout to
+  the new size.
+- It reads the cooldown number the game draws on the slot. That number decides when a skill is
+  on cooldown, so there are no thresholds to tune.
+- Alerts when a skill is ready, or a few seconds before. Use the built-in sound, your own .wav
+  or a voice.
+- Overlays hide when another program is in front, or while the inventory or auction house is
+  open.
+- One profile per arcana, a hotkey to switch between them, and export/import to share them.
+- Buffs: select the game's buff window once and tick the buffs you care about. MabiCD reads
+  the time left on each one ("1 min 30 sec"), warns before it runs out and flashes while it's
+  missing. The buff window has to stay open but can sit in a corner.
+- Hotkeys, a tray icon, start with Windows, and light and dark themes.
 
-Everything is optional and set per skill.
-
-## Pictures
+All of it is optional and set per skill.
 
 | | |
 | --- | --- |
-| ![Buffs page: ticks the buffs to track in the game's own buff window](docs/buffs.png) | ![Layout page: overlays placed on your screen](docs/layout.png) |
-| **Buffs**: pick buffs straight from the game's buff window, with the time each has left. | **Layout**: place, line up and group overlays; select several to change them together. |
-| ![Alerts tab: sound, voice, reminders and early warning](docs/alerts.png) | ![Detection tab: the exact slot being watched](docs/detection.png) |
-| **Alerts**: sound, voice, reminders while ready, warning before it ends. | **Detection**: the slot it watches, adjustable pixel by pixel, or snapped. |
+| ![Buffs page](docs/buffs.png) | ![Layout page](docs/layout.png) |
+| Buffs | Layout |
+| ![Alerts tab](docs/alerts.png) | ![Detection tab](docs/detection.png) |
+| Alerts | Detection |
 
 ## Start
 
 1. Run the game in borderless or windowed mode, then start `MabiCD.exe`.
-2. Press `Ctrl+Alt+N` and click a skill's slot. The slot under the cursor is outlined for you.
-3. Drag the overlay where you want it, scroll on it to resize, right-click for options.
+2. Press `Ctrl+Alt+N` and click a skill's slot. The slot under the cursor gets an outline.
+3. Drag the overlay where you want it. Scroll on it to resize, right-click for options.
 4. Press `Ctrl+Alt+L` to lock.
 
-To add a whole bar, add its first skill, then use **Detection > Add the rest of the bar** and click
-the last one. Empty slots and gaps are skipped.
+To add a whole bar, add its first skill, go to **Detection > Add the rest of the bar** and click
+the last one. Empty slots are skipped.
 
 | Hotkey | Action |
 | --- | --- |
@@ -70,46 +71,49 @@ the last one. Empty slots and gaps are skipped.
 | `Ctrl+Alt+B` | Recapture all baselines (all skills must be ready) |
 | `Ctrl+Alt+S` | Settings |
 
-All can be changed. Settings are stored in `%APPDATA%\MabiCD`.
+You can change all of them. Settings are saved in `%APPDATA%\MabiCD`.
 
-## If something is off
+## Problems
 
-The settings window has a Help page. In short:
+There's a Help page in the settings window. The common ones:
 
-- Open the skill's **Detection** tab while it cools down. It should say the number it reads.
-  If not, click **Snap to the slot**, or adjust the frame pixel by pixel.
-- Moved a bar: **Find moved slots** under the skill list.
-- Changed resolution: the **Layout** page offers to fit everything.
-- All black: the game is in exclusive fullscreen. Use borderless.
+- A skill doesn't count down: open its **Detection** tab while it's on cooldown. It should show
+  the number it reads. If it doesn't, click **Snap to the slot** or move the frame by hand.
+- You moved a bar: click **Find moved slots** under the skill list.
+- You changed resolution: the **Layout** page offers to fit everything.
+- Overlays are all black: the game is in exclusive fullscreen. Switch to borderless.
+- Overlays are gone: you may have pressed `Ctrl+Alt+H`. Press it again.
 
 ## How it works
 
-Mabinogi draws every digit with exactly the same pixels, black outline included, so the countdown is
-found by looking those pixels up (`assets/digit_pixels.json`): no text recognition library, and it
-works on any icon. A scaled interface is handled by scaling the digits. Things without a number, like
-buffs, are compared with a picture of the slot instead. Slots are found by their black edges. All slots are copied from the screen in as few grabs as possible.
+Mabinogi draws each digit with the same pixels every time, black outline included. MabiCD
+finds the countdown by matching those pixels (`assets/digit_pixels.json`) instead of using text
+recognition, so the icon behind the number doesn't matter. If the interface is scaled, the
+digits are scaled to match. Buffs and other slots without a number are compared against a
+picture of the slot. Slots are found by their black edges, and nearby slots are grabbed from the
+screen together.
 
-The overlay and the settings window are separate processes of the same exe, so the overlay
-stays small (about 20 MB) while you play.
+The overlay and the settings window are two processes of the same exe, so while you play only
+the overlay runs (about 20 MB).
 
 | File | Contents |
 | --- | --- |
 | `src/engine.rs` | Main loop, tray, hotkeys, picking areas |
 | `src/digits.rs`, `src/detect.rs`, `src/timer.rs` | Reading numbers, picture comparison, countdown |
-| `src/slots.rs` | Finding slots by their edges, and by their pictures |
+| `src/slots.rs` | Finding slots by their edges and by their pictures |
 | `src/item.rs`, `src/render.rs`, `src/layout.rs` | One overlay, its drawing, groups |
 | `src/grabber.rs`, `src/surface.rs` | Screen copies |
-| `src/update.rs` | Checking GitHub for a new version at start |
+| `src/update.rs` | Version check at start |
 | `src/ui/` | Settings window (egui, theme from Flashless) |
 
 ## Download
 
-Get the latest `MabiCD-<version>.zip` from [Releases](https://github.com/Chymous/MabiCD/releases/latest), unzip it anywhere and run `MabiCD.exe`. Nothing to install. Windows may warn that the app is unrecognised: **More info > Run anyway**.
-
-When MabiCD starts it checks Releases for a newer version and asks whether you want to download it. That check is the only time it goes online.
+Get `MabiCD-<version>.zip` from [Releases](https://github.com/Chymous/MabiCD/releases/latest),
+unzip it anywhere and run `MabiCD.exe`. If Windows says the app is unrecognised, click
+**More info > Run anyway**. When a new version is out, MabiCD asks at start whether you want it.
 
 Command line: `--minimized`, `--data <folder>`, `--log <file>`.
 
 ## License
 
-MIT for the code. The Mabinogi logo in the icon is Nexon's and not covered by it.
+MIT for the code. The Mabinogi logo in the icon belongs to Nexon and isn't covered by it.
