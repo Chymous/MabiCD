@@ -4,7 +4,7 @@ A light Windows overlay for Mabinogi. It watches skill slots on your screen and 
 their cooldowns wherever you want, with flashes, sounds and early warnings.
 Written in Rust, one exe, nothing to install.
 
-![Settings window](docs/settings.png)
+![Skills page: every watched skill with its own style](docs/skills.png)
 
 ## What it does and doesn't do
 
@@ -20,6 +20,8 @@ Nexon. Third-party tools may be against the game's terms of service. Use it at y
 - **Live slot or clean icon**, with a radial or bar sweep, countdown text, darkening, grey-out,
   pulse before it ends, flash and border when ready.
 - **Layout page**: drag the overlays on a picture of your screen, or straight in the game.
+  Select several (drag a box, Ctrl+click or Ctrl+A) to move, resize, change opacity, line up,
+  centre or group them at once. Snaps to other overlays, arrow keys move by a pixel.
 - **Groups**: rows, columns or grids that re-centre as skills come and go, sorted by time left.
 - **Any resolution**: finds your skill slots again after a bar moved or the resolution changed,
   and fits the layout to the new size.
@@ -34,6 +36,15 @@ Nexon. Third-party tools may be against the game's terms of service. Use it at y
 - Hotkeys, tray icon, start with Windows, light and dark themes.
 
 Everything is optional and set per skill.
+
+## Pictures
+
+| | |
+| --- | --- |
+| ![Buffs page: ticks the buffs to track in the game's own buff window](docs/buffs.png) | ![Layout page: overlays placed on your screen](docs/layout.png) |
+| **Buffs**: pick buffs straight from the game's buff window, with the time each has left. | **Layout**: place, line up and group overlays; select several to change them together. |
+| ![Alerts tab: sound, voice, reminders and early warning](docs/alerts.png) | ![Detection tab: the exact slot being watched](docs/detection.png) |
+| **Alerts**: sound, voice, reminders while ready, warning before it ends. | **Detection**: the slot it watches, adjustable pixel by pixel, or snapped. |
 
 ## Start
 

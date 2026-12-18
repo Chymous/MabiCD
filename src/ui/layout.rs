@@ -61,6 +61,10 @@ impl Ui {
                 if now && (!was || button(ui, &p, "Refresh").clicked()) {
                     self.take_background(ctx, screen);
                 }
+                ui.add_space(20.0);
+                if button(ui, &p, "Select all").clicked() {
+                    self.select_all();
+                }
             });
             self.canvas(ui, ctx, screen);
         });
@@ -184,6 +188,9 @@ impl Ui {
                     paint.hline(area.x_range(), area.top() + (at - screen.y as f32) * f, line);
                 }
             }
+        }
+        if ctx.memory(|m| m.focused().is_none()) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A)) {
+            self.select_all();
         }
         // Arrow keys move what is selected, while nothing is being typed.
         if !self.layout.selected.is_empty() && ctx.memory(|m| m.focused().is_none()) {
@@ -323,6 +330,14 @@ impl Ui {
         }
     }
 
+    /// Selects every group and every shown overlay that isn't in one.
+    fn select_all(&mut self) {
+        let groups: Vec<u64> = self.profile.groups.iter().map(|g| g.id).collect();
+        let mut all: Vec<Pick> = groups.iter().map(|g| Pick::Group(*g)).collect();
+        all.extend(self.profile.trackers.iter().filter(|t| t.enabled && !groups.contains(&t.display.group)).map(|t| Pick::Skill(t.id)));
+        self.layout.selected = all;
+    }
+
     /// Moves everything selected by this many pixels.
     fn nudge(&mut self, dx: i32, dy: i32) {
         for k in self.layout.selected.clone() {
@@ -453,6 +468,7 @@ impl Ui {
             .map(|t| t.id)
             .collect();
         let mut scale = self.profile.trackers.iter().find(|t| ids.first() == Some(&t.id)).map_or(1.0, |t| t.display.scale);
+        let mut opacity = self.profile.trackers.iter().find(|t| ids.first() == Some(&t.id)).map_or(1.0, |t| t.display.opacity);
         let mut action = None;
         let bounds = self.selection_bounds();
         let mut shift = (0, 0);
@@ -485,6 +501,11 @@ impl Ui {
             if scale != was {
                 action = Some("size");
             }
+            let was = opacity;
+            field(ui, &p, "Opacity", |ui| slider(ui, &p, &mut opacity, 0.1..=1.0, 0.01, |v| format!("{:.0}%", v * 100.0)));
+            if opacity != was {
+                action = Some("opacity");
+            }
             field(ui, &p, "Space between", |ui| {
                 ui.add(egui::DragValue::new(&mut gap).range(-20..=200).suffix(" px"));
             });
@@ -515,6 +536,7 @@ impl Ui {
         }
         match action {
             Some("size") => self.profile.trackers.iter_mut().filter(|t| ids.contains(&t.id)).for_each(|t| t.display.scale = scale),
+            Some("opacity") => self.profile.trackers.iter_mut().filter(|t| ids.contains(&t.id)).for_each(|t| t.display.opacity = opacity),
             Some("row") => self.line_up(false, gap),
             Some("column") => self.line_up(true, gap),
             Some("group row") => self.group_selected(false, gap),
@@ -633,6 +655,14 @@ impl Ui {
             });
             theme::check(ui, &mut g.centered, "Keep it centred");
             explain(ui, &p, "The group grows to both sides from its position. Off: it grows from its top left corner.");
+            // One opacity for every skill in the group.
+            let first = self.profile.trackers.iter().find(|t| t.display.group == g.id).map(|t| t.display.opacity);
+            if let Some(mut o) = first {
+                field(ui, &p, "Opacity", |ui| slider(ui, &p, &mut o, 0.1..=1.0, 0.01, |v| format!("{:.0}%", v * 100.0)));
+                if Some(o) != first {
+                    self.profile.trackers.iter_mut().filter(|t| t.display.group == g.id).for_each(|t| t.display.opacity = o);
+                }
+            }
             theme::check(ui, &mut g.sort, "Soonest ready first");
             let mut limited = g.limit > 0;
             ui.horizontal(|ui| {
