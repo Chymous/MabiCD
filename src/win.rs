@@ -19,6 +19,9 @@ pub const SETTINGS_TITLE: &str = "MabiCD Settings";
 /// Window property of the engine: set while the layout is being edited.
 #[cfg(not(feature = "dev"))]
 pub const EDITING: &str = "MabiCDEditing";
+/// Window property of the engine: set while the user has the overlays hidden.
+#[cfg(not(feature = "dev"))]
+pub const HIDDEN: &str = "MabiCDHidden";
 #[cfg(not(feature = "dev"))]
 pub const INSTANCE: &str = "MabiCDSingleInstance";
 #[cfg(feature = "dev")]
@@ -28,11 +31,13 @@ pub const SETTINGS_TITLE: &str = "MabiCD TEST Settings";
 #[cfg(feature = "dev")]
 pub const EDITING: &str = "MabiCDTestEditing";
 #[cfg(feature = "dev")]
+pub const HIDDEN: &str = "MabiCDTestHidden";
+#[cfg(feature = "dev")]
 pub const INSTANCE: &str = "MabiCDTestSingleInstance";
 
-/// True while the overlays are unlocked for moving.
-pub fn engine_editing() -> bool {
-    find_window(ENGINE_TITLE).is_some_and(|h| unsafe { !GetPropW(h, wide(EDITING).as_ptr()).is_null() })
+/// A yes/no state the engine shares with the settings window, `EDITING` or `HIDDEN`.
+pub fn engine_is(state: &str) -> bool {
+    find_window(ENGINE_TITLE).is_some_and(|h| unsafe { !GetPropW(h, wide(state).as_ptr()).is_null() })
 }
 
 /// Posted to the engine: files changed / run a command (wparam = command, lparam = id).
@@ -124,6 +129,27 @@ pub fn is_ours(h: HWND) -> bool {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(h, &mut pid) };
     pid == unsafe { GetCurrentProcessId() } || title_of(h) == SETTINGS_TITLE
+}
+
+/// True if window `a` is in front of window `b`.
+pub fn in_front(a: HWND, b: HWND) -> bool {
+    let mut h = b;
+    // The order can change while we walk it, so don't follow it forever.
+    for _ in 0..2000 {
+        h = unsafe { GetWindow(h, GW_HWNDPREV) };
+        if h.is_null() {
+            return false;
+        }
+        if h == a {
+            return true;
+        }
+    }
+    false
+}
+
+/// Puts a window in front of everything without activating it.
+pub fn raise(h: HWND) {
+    unsafe { SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
 }
 
 /// True if some other window lies over this screen point of the game.

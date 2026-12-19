@@ -77,6 +77,8 @@ struct Ui {
     changed_at: Option<Instant>,
     running: bool,
     editing: bool,
+    /// The overlays are switched off with the button, hotkey or tray.
+    hidden: bool,
     names: Vec<String>,
 
     pal: Pal,
@@ -138,7 +140,8 @@ impl Ui {
             last_poll: Instant::now(),
             changed_at: None,
             running: win::find_window(win::ENGINE_TITLE).is_some(),
-            editing: win::engine_editing(),
+            editing: win::engine_is(win::EDITING),
+            hidden: win::engine_is(win::HIDDEN),
             names: vec![],
             pal: theme::DARK,
             hwnd_ready: false,
@@ -344,7 +347,8 @@ impl Ui {
         } else if self.last_poll.elapsed() > Duration::from_millis(250) {
             self.last_poll = Instant::now();
             self.running = win::find_window(win::ENGINE_TITLE).is_some();
-            self.editing = win::engine_editing();
+            self.editing = win::engine_is(win::EDITING);
+            self.hidden = win::engine_is(win::HIDDEN);
             if self.buffs_stamp_changed() {
                 self.buff_shot = buffs::load(&self.store);
             }
@@ -410,6 +414,7 @@ impl Ui {
                 (Some(e), _, _) => (Color32::from_rgb(0xD0, 0x6A, 0x5A), format!("Can't read {e}. Nothing will be overwritten.")),
                 (_, Some((t, bad, _)), _) => (if *bad { Color32::from_rgb(0xD0, 0x6A, 0x5A) } else { p.ready }, t.clone()),
                 (_, _, true) if self.editing => (p.accent, "Editing the layout: drag the overlays in the game.".into()),
+                (_, _, true) if self.hidden => (p.accent, "The overlay is hidden.".into()),
                 (_, _, true) => (p.ready, "Overlay running. Changes apply right away.".into()),
                 _ => (p.muted, "The overlay isn't running.".into()),
             };
@@ -432,6 +437,16 @@ impl Ui {
                     if edit.clicked() {
                         self.engine(cmd::EDIT, 0);
                         self.editing = !self.editing;
+                        self.hidden &= !self.editing;
+                    }
+                    // While editing, the overlays always show.
+                    if !self.editing {
+                        let toggle = outline(ui, &p, RichText::new("Toggle overlay").size(14.0), 124.0, 36.0)
+                            .on_hover_text("Shows or hides all overlays. The hotkey and the tray menu do the same.");
+                        if toggle.clicked() {
+                            self.engine(cmd::HIDE, 0);
+                            self.hidden = !self.hidden;
+                        }
                     }
                 } else if gold(ui, &p, "Start overlay", egui::vec2(130.0, 36.0)).clicked() {
                     let run = std::env::current_exe().and_then(|exe| {

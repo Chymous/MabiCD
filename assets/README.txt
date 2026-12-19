@@ -1,4 +1,4 @@
-MabiCD 1.0.2
+MabiCD 1.0.3
 Cooldown and buff overlay for Mabinogi
 
 MabiCD shows your skill cooldowns and buff timers where you want them on screen, and can
@@ -59,7 +59,8 @@ Ctrl+Alt+S   settings
 IF SOMETHING IS OFF
 
 - Overlays all black: the game is in exclusive fullscreen. Use borderless.
-- Overlays gone: you may have pressed Ctrl+Alt+H. Press it again.
+- Overlays gone: they may be hidden. Click "Toggle overlay" at the bottom of the settings
+  window, or press Ctrl+Alt+H.
 - Moved a skill bar: "Find moved slots" under the skill list.
 - Moved the buff window: Buffs > "Select it again".
 - Changed resolution: the Layout page offers to fit everything.

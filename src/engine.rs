@@ -179,6 +179,8 @@ struct App {
     hidden: bool,
     paused: bool,
     quit: bool,
+    /// When the overlays were last checked to be in front of the game.
+    raised: Option<Instant>,
     /// Overlays hidden by the last scan's rules.
     hide: bool,
     /// The fast redraw timer is running.
@@ -530,6 +532,13 @@ impl App {
         };
         self.hide = !self.edit && (self.hidden || zone_open || unfocused);
         self.draw(now, self.hide);
+        if let Some(g) = game.filter(|_| !self.hide && self.raised.is_none_or(|t| now - t > Duration::from_secs(1))) {
+            self.raised = Some(now);
+            let n = self.items.iter().filter(|i| i.keep_above(g)).count();
+            if n > 0 {
+                self.log(&format!("{n} overlays were behind the game, raised"));
+            }
+        }
         let counting = !self.hide && self.items.iter().any(|i| i.animating());
         if counting != self.drawing {
             self.drawing = counting;
@@ -811,6 +820,12 @@ impl App {
     // ---------- commands ----------
 
     fn command(&mut self, c: usize, id: u64) {
+        self.run_command(c, id);
+        // The settings window shows whether the overlays are hidden.
+        unsafe { SetPropW(self.main, wide(win::HIDDEN).as_ptr(), self.hidden as usize as _) };
+    }
+
+    fn run_command(&mut self, c: usize, id: u64) {
         match c {
             cmd::ADD => self.add(),
             cmd::EDIT => {
@@ -1145,6 +1160,7 @@ pub fn run(store: Store, log: Option<PathBuf>, open_settings: bool) -> Result<()
             game_checked: None,
             edit: false,
             hidden: false,
+            raised: None,
             paused: false,
             quit: false,
             hide: false,

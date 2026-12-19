@@ -430,6 +430,16 @@ impl Item {
         }
     }
 
+    /// Windows sometimes puts a full-screen game in front of topmost windows.
+    /// Brings the overlay back if that happened; true if it did.
+    pub fn keep_above(&self, game: HWND) -> bool {
+        let lost = self.visible && win::in_front(game, self.hwnd);
+        if lost {
+            win::raise(self.hwnd);
+        }
+        lost
+    }
+
     pub fn show(&mut self, on: bool) {
         if on != self.visible {
             self.visible = on;
@@ -801,6 +811,22 @@ mod tests {
         assert_eq!(number_state(None, false, true, Some(3.0)), None, "covered by a game window");
         assert_eq!(number_state(None, false, true, None), Some(Match), "covered, but time is up");
         assert_eq!(number_state(None, false, false, None), Some(Match), "only greyed out");
+    }
+
+    #[test]
+    fn comes_back_in_front_of_the_game() {
+        // Empty windows (0x0), so nothing shows up on the screen.
+        let game = unsafe { create_window(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, "test game") };
+        let mut it = Item::new(Tracker::default(), false);
+        win::raise(game);
+        assert!(win::in_front(game, it.hwnd));
+        assert!(!it.keep_above(game), "a hidden overlay is left alone");
+        it.show(true);
+        win::raise(game);
+        assert!(it.keep_above(game), "it was behind");
+        assert!(win::in_front(it.hwnd, game));
+        assert!(!it.keep_above(game), "nothing left to do");
+        unsafe { DestroyWindow(game) };
     }
 
     #[test]

@@ -86,7 +86,8 @@ There's a Help page in the settings window. The common ones:
 - You moved a bar: click **Find moved slots** under the skill list.
 - You changed resolution: the **Layout** page offers to fit everything.
 - Overlays are all black: the game is in exclusive fullscreen. Switch to borderless.
-- Overlays are gone: you may have pressed `Ctrl+Alt+H`. Press it again.
+- Overlays are gone: they may be hidden. Click **Toggle overlay** at the bottom of the settings
+  window, or press `Ctrl+Alt+H`.
 
 ## How it works
 
