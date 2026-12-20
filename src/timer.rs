@@ -98,6 +98,11 @@ impl Countdown {
         self.ends = Some(first + secs(v + extra));
     }
 
+    /// The screen no longer shows how long it still lasts: it was renewed for longer.
+    pub fn forget(&mut self) {
+        *self = Self { start: self.start, ..Self::default() };
+    }
+
     /// Seconds left; None if unknown or the estimate has run out.
     pub fn remaining(&self, now: Instant) -> Option<f32> {
         let left = self.ends?.saturating_duration_since(now).as_secs_f32();

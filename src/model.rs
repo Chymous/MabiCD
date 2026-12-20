@@ -241,6 +241,9 @@ pub struct Tracker {
     pub ended_picture: String,
     /// Buffs from the Buffs page: the buff window it is searched for in, as its line may move.
     pub search: Option<Rect>,
+    /// A debuff on the boss: `search` is the area the boss's health bar shows up in, and
+    /// the icon is looked for anywhere above that bar.
+    pub boss: bool,
     /// The window's top line, same size, and its row in the window: while it can be seen,
     /// the window is open, so a line that is gone means its buff ran out.
     pub anchor: String,
@@ -266,6 +269,7 @@ impl Default for Tracker {
             baseline: String::new(),
             ended_picture: String::new(),
             search: None,
+            boss: false,
             anchor: String::new(),
             anchor_y: 0,
             mask: String::new(),
@@ -291,7 +295,22 @@ pub fn usual_slot<'a>(trackers: impl Iterator<Item = &'a Tracker>) -> Option<i32
     }
 }
 
+/// Where a tracker's picture comes from; each has its own page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Source {
+    Slot,
+    BuffWindow,
+    Boss,
+}
+
 impl Tracker {
+    pub fn source(&self) -> Source {
+        match self.search {
+            None => Source::Slot,
+            Some(_) if self.boss => Source::Boss,
+            Some(_) => Source::BuffWindow,
+        }
+    }
     pub fn by_number(&self) -> bool {
         self.kind == Kind::Cooldown && self.watch == Watch::Number
     }
@@ -377,6 +396,26 @@ pub struct Zone {
     pub detect: Detect,
 }
 
+/// How debuffs missing on the boss are pointed out.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct BossCfg {
+    /// In one panel above the boss's health bar. Off: each one where its overlay is placed.
+    pub panel: bool,
+    pub size: f32,
+    /// Pixels further up than right above the bar.
+    pub up: f32,
+    /// Says `words` once when one drops off.
+    pub speak: bool,
+    pub words: String,
+    pub volume: f32,
+}
+impl Default for BossCfg {
+    fn default() -> Self {
+        Self { panel: true, size: 1.0, up: 0.0, speak: false, words: "Buff missing".into(), volume: 0.6 }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Profile {
@@ -387,10 +426,11 @@ pub struct Profile {
     pub trackers: Vec<Tracker>,
     pub groups: Vec<Group>,
     pub zones: Vec<Zone>,
+    pub boss: BossCfg,
 }
 impl Default for Profile {
     fn default() -> Self {
-        Self { version: 2, origin: None, trackers: vec![], groups: vec![], zones: vec![] }
+        Self { version: 2, origin: None, trackers: vec![], groups: vec![], zones: vec![], boss: BossCfg::default() }
     }
 }
 
@@ -530,6 +570,10 @@ impl Store {
     /// The last picture of the buff window: x, y, w, h (i32 LE), then BGRA.
     pub fn buff_window_path(&self) -> PathBuf {
         self.dir.join("buff_window.bin")
+    }
+    /// The last picture of the boss's health bar, same format.
+    pub fn boss_path(&self) -> PathBuf {
+        self.dir.join("boss_bar.bin")
     }
     pub fn learned_path(&self) -> PathBuf {
         self.dir.join("learned.json")

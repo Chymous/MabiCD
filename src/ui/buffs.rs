@@ -17,8 +17,14 @@ pub struct Shot {
 }
 
 pub fn load(store: &Store) -> Option<Shot> {
-    let path = store.buff_window_path();
-    let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let mut s = read_shot(&store.buff_window_path())?;
+    s.rows = buff_rows(&Image { px: &s.px, w: s.at.w, h: s.at.h });
+    Some(s)
+}
+
+/// A picture the overlay wrote, without its lines.
+pub fn read_shot(path: &std::path::Path) -> Option<Shot> {
+    let stamp = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     let data = std::fs::read(path).ok()?;
     let v = |i: usize| -> Option<i32> { Some(i32::from_le_bytes(data.get(i * 4..i * 4 + 4)?.try_into().ok()?)) };
     let (x, y, w, h): (i32, i32, i32, i32) = (v(0)?, v(1)?, v(2)?, v(3)?);
@@ -26,12 +32,11 @@ pub fn load(store: &Store) -> Option<Shot> {
     if w <= 0 || h <= 0 || px.len() != (w * h * 4) as usize {
         return None;
     }
-    let rows = buff_rows(&Image { px: &px, w, h });
-    Some(Shot { at: Rect { x, y, w, h }, px, rows, stamp })
+    Some(Shot { at: Rect { x, y, w, h }, px, rows: vec![], stamp })
 }
 
 /// A part of the picture, as BGRA.
-fn cut(s: &Shot, r: Rect) -> Vec<u8> {
+pub fn cut(s: &Shot, r: Rect) -> Vec<u8> {
     let mut out = Vec::with_capacity((r.w * r.h * 4) as usize);
     for y in r.y..r.y + r.h {
         let i = ((y * s.at.w + r.x) * 4) as usize;
@@ -77,7 +82,7 @@ impl Ui {
                     let icon = Rect { x: shot.at.x + row.line.x, y: shot.at.y + row.line.y, ..row.line };
                     let line = Rect { x: 0, y: (row.icon.y - 3).max(0), w: row_w, h: (row.icon.h + 6).min(shot.at.h - (row.icon.y - 3).max(0)) };
                     let tex = self.texture(ctx, &format!("buffline{k}"), &cut(&shot, line), line.w, line.h, false);
-                    let tracked = self.profile.trackers.iter().find(|t| t.search.is_some() && t.region == icon).map(|t| (t.id, t.name.clone()));
+                    let tracked = self.profile.trackers.iter().find(|t| t.source() == Source::BuffWindow && t.region == icon).map(|t| (t.id, t.name.clone()));
                     ui.horizontal(|ui| {
                         ui.set_height(line.h as f32 * zoom + 8.0);
                         let mut on = tracked.is_some();
@@ -109,7 +114,7 @@ impl Ui {
     /// Starts tracking a line: by default a flashing reminder while the buff is missing.
     fn track(&mut self, shot: &Shot, row: &BuffRow, icon: Rect) {
         let px = encode_rgb(&cut(shot, row.line));
-        let n = self.profile.trackers.iter().filter(|t| t.search.is_some()).count() as i32;
+        let n = self.profile.trackers.iter().filter(|t| t.source() == Source::BuffWindow).count() as i32;
         let screen = self.profile.origin.unwrap_or(Rect { x: 0, y: 0, w: 2560, h: 1440 });
         let mut t = Tracker {
             id: new_id(),
@@ -136,11 +141,11 @@ impl Ui {
         self.profile.trackers.push(t);
     }
 
-    pub(super) fn buffs_list_button(&mut self, ui: &mut egui::Ui, below: egui::Rect) {
+    pub(super) fn choose_button(&mut self, ui: &mut egui::Ui, below: egui::Rect, text: &str) {
         let p = self.pal;
         let b = ui.new_child(egui::UiBuilder::new().max_rect(below)).add_sized(
             below.size(),
-            egui::Button::new(RichText::new("Choose buffs").size(13.0))
+            egui::Button::new(RichText::new(text).size(13.0))
                 .fill(if self.choosing { p.accent_soft } else { egui::Color32::TRANSPARENT })
                 .stroke(Stroke::new(1.0_f32, p.line_strong))
                 .rounding(7.0_f32),

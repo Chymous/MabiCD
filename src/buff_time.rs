@@ -79,6 +79,17 @@ impl TimeReader {
     /// Seconds left on the line whose top is row `y` of a BGRA picture `w` wide, reading
     /// columns `from..to`. None unless the whole time is understood.
     pub fn read(&self, px: &[u8], w: i32, y: i32, from: i32, to: i32) -> Option<f32> {
+        parse(&self.tokens(px, w, y, from, to)?)
+    }
+
+    /// A bare number of seconds, as under the icons on a boss: "29". Minutes ("4M") give None.
+    pub fn read_plain(&self, px: &[u8], w: i32, y: i32, from: i32, to: i32) -> Option<f32> {
+        let t = self.tokens(px, w, y, from, to)?;
+        let digits = (1..=2).contains(&t.len()) && t.iter().all(|t| t.len() == 1 && t.as_bytes()[0].is_ascii_digit());
+        if digits { t.concat().parse().ok() } else { None }
+    }
+
+    fn tokens(&self, px: &[u8], w: i32, y: i32, from: i32, to: i32) -> Option<Vec<&str>> {
         if y < 0 || from < 0 || to > w || (y + LINE_H) * w * 4 > px.len() as i32 {
             return None;
         }
@@ -131,7 +142,7 @@ impl TimeReader {
             return None;
         }
         found.reverse();
-        parse(&found)
+        Some(found)
     }
 }
 

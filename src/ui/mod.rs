@@ -2,6 +2,7 @@
 //! Edits apply right away: they are written to the files the engine reads, and the
 //! engine is told to reload. Changes the engine makes (dragging, adding) are picked up
 //! from the same files.
+mod boss;
 mod buffs;
 mod layout;
 mod pages;
@@ -29,6 +30,7 @@ use widgets::*;
 enum Page {
     Skills,
     Buffs,
+    Boss,
     Layout,
     Hiding,
     Profiles,
@@ -37,9 +39,10 @@ enum Page {
     Help,
 }
 
-const NAV: [(&str, &str, Page); 8] = [
+const NAV: [(&str, &str, Page); 9] = [
     ("Skills", "\u{E945}", Page::Skills),
     ("Buffs", "\u{E734}", Page::Buffs),
+    ("Boss debuffs", "\u{E7C1}", Page::Boss),
     ("Layout", "\u{E7F4}", Page::Layout),
     ("Auto-hide", "\u{ED1A}", Page::Hiding),
     ("Profiles", "\u{E77B}", Page::Profiles),
@@ -102,6 +105,7 @@ struct Ui {
     /// Buffs page: the chooser is open.
     choosing: bool,
     buff_shot: Option<buffs::Shot>,
+    boss_shot: Option<boss::BossShot>,
     startup: bool,
     shots: Option<shots::Shots>,
 }
@@ -162,11 +166,13 @@ impl Ui {
             confirm_delete: false,
             choosing: false,
             buff_shot: None,
+            boss_shot: None,
             startup: win::runs_at_startup(),
             shots: shots.map(shots::Shots::new),
         };
         u.load();
         u.buff_shot = buffs::load(&u.store);
+        u.boss_shot = boss::load(&u.store);
         u
     }
 
@@ -328,7 +334,7 @@ impl Ui {
         }
         // Live pictures must not show this window when it lies over the game.
         let hide = !cfg!(feature = "shots")
-            && matches!(self.page, Page::Skills | Page::Buffs)
+            && matches!(self.page, Page::Skills | Page::Buffs | Page::Boss)
             && self.tab == Tab::Detection
             && self.sel.is_some();
         if hide != self.capture_hidden {
@@ -351,6 +357,9 @@ impl Ui {
             self.hidden = win::engine_is(win::HIDDEN);
             if self.buffs_stamp_changed() {
                 self.buff_shot = buffs::load(&self.store);
+            }
+            if self.boss_stamp_changed() {
+                self.boss_shot = boss::load(&self.store);
             }
             if self.current_stamps() != self.stamps {
                 let theme = self.cfg.theme.clone();
@@ -384,8 +393,11 @@ impl Ui {
             ui.label(RichText::new(if cfg!(feature = "dev") { "MabiCD TEST" } else { "MabiCD" }).font(theme::semi(17.0)).color(p.text));
         });
         ui.add_space(22.0);
+        // In a low window the entries move closer together, above the profile picker.
+        let gap = 4.0 + 2.0 * ui.spacing().item_spacing.y;
+        let h = ((ui.available_height() - 62.0) / NAV.len() as f32 - gap).clamp(28.0, 42.0);
         for (label, glyph, page) in NAV {
-            if nav_item(ui, &p, glyph, label, self.page == page) {
+            if nav_item(ui, &p, glyph, label, self.page == page, h) {
                 self.go(page);
             }
         }
@@ -487,6 +499,7 @@ impl eframe::App for Ui {
             let (title, sub) = match self.page {
                 Page::Skills => ("Skills", "What to watch, and how each one looks and sounds."),
                 Page::Buffs => ("Buffs", "Read from the game's buff window. Pick the ones that matter."),
+                Page::Boss => ("Boss debuffs", "Shows what is missing on the boss, wherever its icon is in the row."),
                 Page::Layout => ("Layout", "Where the overlays are on your screen."),
                 Page::Hiding => ("Auto-hide", "When the overlays should get out of the way."),
                 Page::Profiles => ("Profiles", "A separate set of skills and layout for each arcana or character."),
@@ -499,10 +512,13 @@ impl eframe::App for Ui {
             ui.label(RichText::new(sub).size(13.5).color(p.secondary));
             ui.add_space(14.0);
             if self.page == Page::Skills {
-                return self.skills_page(ui, ctx, false);
+                return self.skills_page(ui, ctx, Source::Slot);
             }
             if self.page == Page::Buffs {
-                return self.skills_page(ui, ctx, true);
+                return self.skills_page(ui, ctx, Source::BuffWindow);
+            }
+            if self.page == Page::Boss {
+                return self.skills_page(ui, ctx, Source::Boss);
             }
             egui::ScrollArea::vertical().id_salt(format!("{:?}", self.page)).auto_shrink(false).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 14.0);
@@ -514,7 +530,7 @@ impl eframe::App for Ui {
                     Page::Hotkeys => self.hotkeys_page(ui),
                     Page::General => self.general_page(ui, ctx),
                     Page::Help => self.help_page(ui),
-                    Page::Skills | Page::Buffs => {}
+                    Page::Skills | Page::Buffs | Page::Boss => {}
                 }
                 ui.add_space(8.0);
             });
@@ -601,6 +617,8 @@ mod shots {
                 (Skills, Tab::Detection),
                 (Buffs, Tab::Look),
                 (Buffs, Tab::Alerts),
+                (Boss, Tab::Look),
+                (Boss, Tab::Detection),
                 (Layout, Tab::Look),
                 (Hiding, Tab::Look),
                 (Profiles, Tab::Look),

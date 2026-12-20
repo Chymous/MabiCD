@@ -3,6 +3,7 @@
 //! and never sends input.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod boss;
 mod buff_time;
 mod detect;
 mod digits;
@@ -12,6 +13,7 @@ mod hotkey;
 mod item;
 mod layout;
 mod model;
+mod panel;
 mod picker;
 mod render;
 mod slots;

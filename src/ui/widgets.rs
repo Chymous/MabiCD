@@ -168,8 +168,8 @@ pub fn tabs<T: Copy + PartialEq>(ui: &mut Ui, p: &Pal, cur: T, all: &[(&str, &st
 }
 
 /// A sidebar entry: gold edge and a warm wash when selected.
-pub fn nav_item(ui: &mut Ui, p: &Pal, glyph: &str, label: &str, sel: bool) -> bool {
-    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), Sense::click());
+pub fn nav_item(ui: &mut Ui, p: &Pal, glyph: &str, label: &str, sel: bool, h: f32) -> bool {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), Sense::click());
     let painter = ui.painter();
     if sel {
         let end = mix(p.accent_soft, p.sidebar, 0.3);

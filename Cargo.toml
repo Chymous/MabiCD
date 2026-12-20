@@ -1,6 +1,6 @@
 [package]
 name = "mabicd"
-version = "1.0.3"
+version = "1.0.4"
 edition = "2021"
 description = "Screen-reading cooldown overlay for Mabinogi"
 license = "MIT"

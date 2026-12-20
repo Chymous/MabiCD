@@ -2,13 +2,15 @@
 //! and owns the tray icon and hotkeys. The settings window is a separate process that
 //! edits the same files and tells this one to reload.
 use crate::{
+    boss,
     detect::{classify, diff_percent, Detector},
     digits::Reader,
     grabber::Grabber,
     hotkey,
-    item::{Item, View},
+    item::{BarShows, Item, View},
     layout,
     model::{self, *},
+    panel::{self, Panel},
     picker,
     slots::{self, Image},
     sound,
@@ -54,6 +56,9 @@ pub mod cmd {
     pub const SHOW_PICTURE: usize = 27;
     /// Takes a picture of the whole buff window, for the Buffs page.
     pub const BUFF_WINDOW: usize = 28;
+    /// Takes a picture of the boss's health bar, for the Boss page. 0 = the user drags a box,
+    /// 1 = the same area again.
+    pub const BOSS_BAR: usize = 29;
     pub const ADD_ZONE: usize = 30;
     /// Takes a zone id.
     pub const ZONE_BASELINE: usize = 31;
@@ -170,6 +175,11 @@ struct App {
     items: Vec<Item>,
     groups: Vec<Group>,
     zones: Vec<ZoneItem>,
+    boss: BossCfg,
+    panel: Panel,
+    bar_shows: BarShows,
+    /// When it last said that a debuff is missing.
+    boss_said: Option<Instant>,
     learned: Learned,
     reader: Reader,
     grabber: Grabber,
@@ -248,6 +258,7 @@ impl App {
             trackers: self.items.iter().map(|i| i.cfg.clone()).collect(),
             groups: self.groups.clone(),
             zones: self.zones.iter().map(|z| z.cfg.clone()).collect(),
+            boss: self.boss.clone(),
             ..Default::default()
         };
         if let Err(e) = model::write(&self.store.profile_path(&self.cfg.profile), &p) {
@@ -279,6 +290,12 @@ impl App {
         }
         self.origin = p.origin;
         self.groups = p.groups;
+        self.boss = p.boss;
+        win::set_hidden_from_capture(self.panel.hwnd, self.cfg.hide_from_capture);
+        // Placed freely they can lie over the bar, and would then be read as part of it.
+        for i in self.items.iter().filter(|i| i.cfg.boss) {
+            win::set_hidden_from_capture(i.hwnd, true);
+        }
         self.zones = p
             .zones
             .into_iter()
@@ -416,15 +433,18 @@ impl App {
             }
         }
         // Loading screens change every picture at once; numbers can't be fooled like that.
-        let by_picture = |i: usize| !self.items[i].cfg.by_number();
+        // A boss can lose all its debuffs at once, and without its bar nothing changes.
+        let guarded = |i: &Item| !i.cfg.by_number() && !i.cfg.boss;
+        let by_picture = |i: usize| guarded(&self.items[i]);
         let to_differ = changes.iter().filter(|c| c.1 == State::Differ && by_picture(c.0)).count();
-        let watched = self.items.iter().filter(|i| i.cfg.enabled && i.has_baseline() && !i.cfg.by_number()).count();
+        let watched = self.items.iter().filter(|i| i.cfg.enabled && i.has_baseline() && guarded(i)).count();
         let guard = self.cfg.screen_guard && watched >= 3 && to_differ * 10 >= watched * 8;
 
         let mut notes = vec![];
+        let mut dropped = false;
         for (i, s) in changes {
             let it = &mut self.items[i];
-            let guard = guard && !it.cfg.by_number();
+            let guard = guard && !it.cfg.by_number() && !it.cfg.boss;
             let a = it.cfg.alert.clone();
             notes.push((false, format!("{} -> {s:?} (diff {:.1}%){} {}", it.cfg.name, it.diff, if guard { " guarded" } else { "" }, it.why)));
             if s == it.cfg.kind.active() {
@@ -453,6 +473,7 @@ impl App {
                 continue;
             }
             it.finished(now);
+            dropped |= it.cfg.boss;
             if a.end_sound && !sound::play(&a.sound, a.volume) {
                 notes.push((true, format!("{}: could not play its sound", it.cfg.name)));
             }
@@ -490,7 +511,9 @@ impl App {
             if let Some(v) = it.number.filter(|_| scanned[i] && it.active()) {
                 // The number changed somewhere since the last scan: on average half a scan ago.
                 let seen = now.checked_sub(Duration::from_millis(self.interval as u64 / 2)).unwrap_or(now);
-                it.timer.reading(seen, v, it.cfg.by_number());
+                // Under a boss's icons "2" is on from 2.99 down to 2.00.
+                let left = if it.cfg.boss { v + 1.0 } else { v };
+                it.timer.reading(seen, left, it.cfg.by_number());
             }
             save |= mem::take(&mut it.new_baseline);
             let a = &it.cfg.alert;
@@ -531,10 +554,12 @@ impl App {
             game != Some(f) && !win::is_ours(f)
         };
         self.hide = !self.edit && (self.hidden || zone_open || unfocused);
+        let shows = self.bar_shows.update(&mut self.items, now);
         self.draw(now, self.hide);
+        self.say_missing(now, shows && dropped);
         if let Some(g) = game.filter(|_| !self.hide && self.raised.is_none_or(|t| now - t > Duration::from_secs(1))) {
             self.raised = Some(now);
-            let n = self.items.iter().filter(|i| i.keep_above(g)).count();
+            let n = self.items.iter().filter(|i| i.keep_above(g)).count() + self.panel.keep_above(g) as usize;
             if n > 0 {
                 self.log(&format!("{n} overlays were behind the game, raised"));
             }
@@ -558,6 +583,34 @@ impl App {
         }
     }
 
+    /// Says once that a debuff dropped off the boss. Several within a few seconds are one.
+    fn say_missing(&mut self, now: Instant, dropped: bool) {
+        let just_said = self.boss_said.is_some_and(|t| now - t < Duration::from_secs(5));
+        if !dropped || just_said || !self.boss.speak || self.hide || self.paused {
+            return;
+        }
+        self.boss_said = Some(now);
+        let text = self.boss.words.trim().to_string();
+        self.log(&format!("says: {text}"));
+        sound::speak(&text, self.boss.volume);
+    }
+
+    /// The panel above the boss's health bar.
+    fn draw_panel(&mut self, now: Instant, hide: bool) {
+        if hide || !self.boss.panel {
+            return self.panel.hide();
+        }
+        let o = self.offset();
+        let mut entries: Vec<_> = self.items.iter().filter(|i| i.cfg.boss).filter_map(|i| i.boss_entry(now)).collect();
+        // Missing ones first, then the ones about to run out, soonest first.
+        entries.sort_by_key(|e| e.left.map_or(0, |s| s + 1));
+        let Some(bar) = self.items.iter().find(|i| i.cfg.boss && i.boss_here(now)).map(|i| i.boss_bar) else {
+            return self.panel.hide();
+        };
+        let (x, y) = panel::anchor(bar, self.boss.up as i32);
+        self.panel.show(entries, self.boss.size.clamp(0.5, 3.0), bar.w.max(300), (x + o.0, y + o.1));
+    }
+
     fn ahead(&self) -> Duration {
         Duration::from_millis(self.cfg.delay_ms.max(0) as u64)
     }
@@ -569,8 +622,10 @@ impl App {
             d if d < 0 => (now.checked_sub(Duration::from_millis(-d as u64)).unwrap_or(now), Duration::ZERO),
             _ => (now, self.ahead()),
         };
+        self.draw_panel(now, hide);
+        let in_panel = self.boss.panel;
         let mut views: Vec<Option<View>> =
-            self.items.iter_mut().map(|i| if hide || !i.cfg.enabled { None } else { i.view(edit, now, ahead) }).collect();
+            self.items.iter_mut().map(|i| if hide || !i.cfg.enabled || (i.cfg.boss && in_panel) { None } else { i.view(edit, now, ahead) }).collect();
         let mut at: Vec<(i32, i32)> = self.items.iter().map(|i| (i.cfg.display.x, i.cfg.display.y)).collect();
         for g in &self.groups {
             let mut who: Vec<usize> =
@@ -603,6 +658,7 @@ impl App {
     /// that is put away meanwhile and the game is brought up.
     fn with_clear_view<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         self.items.iter_mut().for_each(|i| i.show(false));
+        self.panel.hide();
         let settings = win::find_window(win::SETTINGS_TITLE).filter(|h| self.from_settings && unsafe { IsIconic(*h) } == 0);
         if let Some(h) = settings {
             unsafe {
@@ -726,7 +782,7 @@ impl App {
             .iter()
             .map(|it| {
                 let r = it.cfg.region;
-                let px = it.picture()?;
+                let px = it.picture().filter(|_| !it.cfg.boss)?;
                 slots::locate(img, Image { px, w: r.w, h: r.h }, (r.x - old.x, r.y - old.y))
             })
             .collect();
@@ -734,6 +790,14 @@ impl App {
             self.items.iter().zip(&places).filter_map(|(it, p)| Some((it.cfg.region, (*p)?))).collect();
         let mut missing = vec![];
         for (it, place) in self.items.iter_mut().zip(&places) {
+            if it.cfg.boss {
+                // Not a slot: only its area follows the window.
+                let mut cfg = it.cfg.clone();
+                let shift = |r: Rect| Rect { x: r.x - old.x + area.x, y: r.y - old.y + area.y, ..r };
+                (cfg.region, cfg.search) = (shift(cfg.region), cfg.search.map(shift));
+                it.update(cfg);
+                continue;
+            }
             let r = it.cfg.region;
             let mut cfg = it.cfg.clone();
             match place {
@@ -817,6 +881,47 @@ impl App {
         self.items.iter().for_each(|i| i.set_locked(!on));
     }
 
+    /// Takes the picture the Boss page lists the debuffs from.
+    fn boss_bar(&mut self, again: bool) {
+        let known = self.items.iter().filter(|i| i.cfg.boss).find_map(|i| i.cfg.search).or_else(|| {
+            let d = std::fs::read(self.store.boss_path()).ok()?;
+            let v = |i: usize| Some(i32::from_le_bytes(d.get(i * 4..i * 4 + 4)?.try_into().ok()?));
+            Some(Rect { x: v(0)?, y: v(1)?, w: v(2)?, h: v(3)? })
+        });
+        let (r, shot) = if let Some(r) = known.filter(|r| again && r.w > 0 && r.h > 0) {
+            let o = self.offset();
+            let shot = self.with_clear_view(|_| {
+                let mut s = Surface::new(r.w, r.h);
+                s.grab(r.x + o.0, r.y + o.1).then_some(s)
+            });
+            let Some(shot) = shot else { return self.notify("Could not take a picture of the game.") };
+            (r, shot)
+        } else {
+            let Some((r, full, at)) = self.pick_on_shot() else { return };
+            let mut shot = Surface::new(r.w, r.h);
+            shot.copy_from(&full, r.x - at.0, r.y - at.1);
+            (r, shot)
+        };
+        let img = Image { px: shot.bytes(), w: shot.w, h: shot.h };
+        let Some(bar) = boss::find_bar(&img) else {
+            return self.notify("No boss health bar found there. Drag a box around the whole bar, with the debuff icons above it.");
+        };
+        let n = boss::icons(&img, bar).len();
+        let mut file: Vec<u8> = [r.x, r.y, r.w, r.h].iter().flat_map(|v| v.to_le_bytes()).collect();
+        file.extend_from_slice(shot.bytes());
+        if let Err(e) = std::fs::write(self.store.boss_path(), file) {
+            return self.notify(&format!("Could not keep the picture: {e}"));
+        }
+        // Debuffs already chosen are looked for in the new area.
+        for it in self.items.iter_mut().filter(|i| i.cfg.boss) {
+            let mut cfg = it.cfg.clone();
+            (cfg.search, cfg.region.x, cfg.region.y) = (Some(r), r.x + bar.x, r.y + bar.y);
+            it.update(cfg);
+        }
+        self.save();
+        self.notify(&format!("Boss bar found with {n} debuffs. Choose the ones to track in the settings window."));
+    }
+
     // ---------- commands ----------
 
     fn command(&mut self, c: usize, id: u64) {
@@ -840,13 +945,14 @@ impl App {
                     i.show(false);
                     i.reset(); // whatever happens while paused must not fire an alert on resume
                 }
+                self.panel.hide();
                 self.notify(if self.paused { "Combat mode off" } else { "Combat mode on" });
             }
             cmd::PROFILE => self.next_profile(),
             cmd::BASELINES => {
-                let n = self.recapture(|_| true);
+                let n = self.recapture(|i| !i.cfg.boss);
                 self.save();
-                let later = self.items.len() - n;
+                let later = self.items.iter().filter(|i| !i.cfg.boss).count() - n;
                 self.notify(&match later {
                     0 => format!("New pictures of {n} skill(s)"),
                     _ => format!("New pictures of {n} skill(s). {later} on cooldown follow when they are ready."),
@@ -894,13 +1000,14 @@ impl App {
                 }
                 // Buffs already chosen follow the window to its new place.
                 let mut lost = 0;
-                for it in self.items.iter_mut().filter(|i| i.cfg.search.is_some()) {
+                for it in self.items.iter_mut().filter(|i| i.cfg.source() == Source::BuffWindow) {
                     lost += !it.move_to_window(&win, r) as usize;
                 }
                 self.save();
                 let extra = if lost > 0 { format!(" {lost} chosen buffs were not found in it.") } else { String::new() };
                 self.notify(&format!("Buff window found: {} lines. Choose the buffs to track in the settings window.{extra}", rows.len()));
             }
+            cmd::BOSS_BAR => self.boss_bar(id == 1),
             cmd::SHOW_PICTURE => {
                 let Some((r, shot, at)) = self.pick_on_shot() else { return };
                 let (x0, y0) = (r.x - at.0, r.y - at.1);
@@ -1154,6 +1261,10 @@ pub fn run(store: Store, log: Option<PathBuf>, open_settings: bool) -> Result<()
             items: vec![],
             groups: vec![],
             zones: vec![],
+            boss: BossCfg::default(),
+            panel: Panel::new(),
+            bar_shows: BarShows::default(),
+            boss_said: None,
             reader: Reader::default(),
             grabber: Grabber::default(),
             game: None,

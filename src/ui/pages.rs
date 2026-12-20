@@ -350,6 +350,7 @@ impl Ui {
                 ("Place them", "Drag them on the Layout page, or press Edit layout and drag them in the game. Press Edit layout again to lock them, so clicks go to the game."),
                 ("Choose the look", "Skills > Look has ready-made styles. Use this look for all skills copies one to the rest."),
                 ("Get alerts", "Skills > Alerts plays a sound or says the name when a skill is ready, or some seconds before."),
+                ("Boss debuffs", "On the Boss debuffs page, box in the boss's health bar with the icons above it, then click the debuffs you care about. Each one shows on screen while the boss doesn't have it."),
                 ("Buffs", "Add the buff's icon in the buff list while it is running, and set the type to Buff at the top. Its time left comes from how long it lasted last time, or set Detection > Time left to Fixed (Berserker's Fury: 300 s). Alerts can warn you before it runs out."),
             ] {
                 ui.label(RichText::new(title).font(theme::semi(13.5)).color(p.accent_deep));

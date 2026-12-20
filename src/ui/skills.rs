@@ -25,11 +25,15 @@ fn percent(v: f32) -> String {
 }
 
 impl Ui {
-    pub(super) fn skills_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, buffs: bool) {
+    pub(super) fn skills_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, from: Source) {
         let p = self.pal;
-        let mine = |t: &Tracker| t.search.is_some() == buffs;
+        let mine = |t: &Tracker| t.source() == from;
         if !self.profile.trackers.iter().any(mine) {
-            return if buffs { self.buff_chooser(ui, ctx) } else { first_steps(ui, &p) };
+            return match from {
+                Source::Slot => first_steps(ui, &p),
+                Source::BuffWindow => self.buff_chooser(ui, ctx),
+                Source::Boss => self.boss_chooser(ui, ctx),
+            };
         }
         let full = ui.available_rect_before_wrap();
         // The list gives up some width in a small window.
@@ -37,9 +41,9 @@ impl Ui {
         let list = egui::Rect::from_min_size(full.min, egui::vec2(list_w, full.height() - 44.0));
         let below = egui::Rect::from_min_size(list.left_bottom() + egui::vec2(0.0, 4.0), egui::vec2(list_w - 8.0, 34.0));
         let detail = egui::Rect::from_min_max(egui::pos2(list.right() + 16.0, full.top()), full.max);
-        if buffs {
-            self.buffs_list_button(ui, below);
-            self.list(&mut ui.new_child(egui::UiBuilder::new().max_rect(list)), ctx, buffs);
+        if from != Source::Slot {
+            self.choose_button(ui, below, if from == Source::Boss { "Choose debuffs" } else { "Choose buffs" });
+            self.list(&mut ui.new_child(egui::UiBuilder::new().max_rect(list)), ctx, from);
             let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(detail));
             let picked = self.profile.trackers.iter().position(|t| Some(t.id) == self.sel && mine(t));
             match picked {
@@ -50,6 +54,7 @@ impl Ui {
                         *slot = t;
                     }
                 }
+                _ if from == Source::Boss => self.boss_chooser(&mut ui, ctx),
                 _ => self.buff_chooser(&mut ui, ctx),
             }
             return;
@@ -65,7 +70,7 @@ impl Ui {
         if find.on_hover_text(tip).clicked() {
             self.engine(cmd::FIND, 0);
         }
-        self.list(&mut ui.new_child(egui::UiBuilder::new().max_rect(list)), ctx, buffs);
+        self.list(&mut ui.new_child(egui::UiBuilder::new().max_rect(list)), ctx, from);
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(detail));
         // Work on a copy, so the page can also use the rest of the state.
         let Some(i) = self.profile.trackers.iter().position(|t| Some(t.id) == self.sel && mine(t)) else { return };
@@ -76,13 +81,13 @@ impl Ui {
         }
     }
 
-    fn list(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, buffs: bool) {
+    fn list(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, from: Source) {
         let p = self.pal;
         let mut swap = None;
         egui::ScrollArea::vertical().id_salt("list").auto_shrink(false).show(ui, |ui| {
             ui.set_width(ui.available_width() - 8.0);
             ui.spacing_mut().item_spacing.y = 4.0;
-            let shown: Vec<usize> = (0..self.profile.trackers.len()).filter(|&i| self.profile.trackers[i].search.is_some() == buffs).collect();
+            let shown: Vec<usize> = (0..self.profile.trackers.len()).filter(|&i| self.profile.trackers[i].source() == from).collect();
             let n = shown.len();
             for (k, &i) in shown.iter().enumerate() {
                 let t = self.profile.trackers[i].clone();
@@ -449,6 +454,9 @@ impl Ui {
                 theme::check(ui, &mut a.before_sound, "Play the sound");
                 theme::check(ui, &mut a.before_speak, "Say its name and the seconds left");
             }
+            if t.boss {
+                return explain(ui, &p, "The seconds are read from under its icon. The game shows them in the last minute.");
+            }
             field(ui, &p, "It lasts", |ui| {
                 if t.time == TimeSource::Off {
                     t.time = TimeSource::Learned;
@@ -473,6 +481,9 @@ impl Ui {
 
     fn detection_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, t: &mut Tracker) {
         let p = self.pal;
+        if t.boss {
+            return self.boss_detection(ui, ctx, t);
+        }
         let m = MARGIN;
         let area = Rect { x: t.region.x - m, y: t.region.y - m, w: t.region.w + m * 2, h: t.region.h + m * 2 };
         self.watch(ctx, t.id, area);

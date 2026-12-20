@@ -1,4 +1,4 @@
-MabiCD 1.0.3
+MabiCD 1.0.4
 Cooldown and buff overlay for Mabinogi
 
 MabiCD shows your skill cooldowns and buff timers where you want them on screen, and can
@@ -30,6 +30,16 @@ Buffs
 - Edit a buff for more: a warning X seconds before it runs out, a spoken reminder,
   or another icon (for example the skill from your bar).
 - The buff window has to stay open, but it can sit in a corner.
+
+Boss debuffs
+- Fight a boss that shows debuffs above its health bar at the bottom of the screen.
+- In MabiCD go to Boss debuffs > "Select the boss bar" and drag a box around the whole
+  bar and the icons above it.
+- Click the debuffs you want to track. "Look again" takes a new picture, to add ones
+  that weren't on the boss before.
+- The missing ones are listed right above the bar. In its last 10 seconds a debuff is
+  listed with the seconds left.
+- Nothing shows without a boss bar, or on bosses whose bar has no debuffs (Zebach).
 
 Layout page
 - Drag across empty space or Ctrl+click to select several overlays, then drag one

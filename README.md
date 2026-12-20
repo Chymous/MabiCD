@@ -44,7 +44,15 @@ may be against the game's terms of service, so use it at your own risk.
 - Buffs: select the game's buff window once and tick the buffs you care about. MabiCD reads
   the time left on each one ("1 min 30 sec"), warns before it runs out and flashes while it's
   missing. The buff window has to stay open but can sit in a corner.
+- Boss debuffs: pick the debuffs you care about, and the ones missing on the boss are listed
+  right above its health bar. In its last 10 seconds a debuff is listed with the seconds left.
+  It can also say "Buff missing" when one drops off. This reads the health bar at the bottom of
+  the screen, so it does nothing on bosses that don't show debuffs there, like Zebach.
 - Hotkeys, a tray icon, start with Windows, and light and dark themes.
+
+![Missing debuffs above a boss's health bar](docs/boss.png)
+
+The panel with the missing debuffs, drawn on a frame of a recorded fight.
 
 All of it is optional and set per skill.
 
@@ -85,6 +93,9 @@ There's a Help page in the settings window. The common ones:
   the number it reads. If it doesn't, click **Snap to the slot** or move the frame by hand.
 - You moved a bar: click **Find moved slots** under the skill list.
 - You changed resolution: the **Layout** page offers to fit everything.
+- A debuff on the boss is called missing: open its **Detection** tab during the fight. It shows
+  what MabiCD sees. This was made and tested with the interface at its normal size; with a
+  scaled interface it may miss some.
 - Overlays are all black: the game is in exclusive fullscreen. Switch to borderless.
 - Overlays are gone: they may be hidden. Click **Toggle overlay** at the bottom of the settings
   window, or press `Ctrl+Alt+H`.
@@ -98,6 +109,10 @@ digits are scaled to match. Buffs and other slots without a number are compared 
 picture of the slot. Slots are found by their black edges, and nearby slots are grabbed from the
 screen together.
 
+For boss debuffs it first finds the health bar by its outline, then looks for each icon anywhere
+in the row above it, since their order keeps changing. Icons fade in and out in their last 10
+seconds, so faded ones are matched too, and the seconds under them are read like the others.
+
 The overlay and the settings window are two processes of the same exe, so while you play only
 the overlay runs (about 20 MB).
 
@@ -106,6 +121,7 @@ the overlay runs (about 20 MB).
 | `src/engine.rs` | Main loop, tray, hotkeys, picking areas |
 | `src/digits.rs`, `src/detect.rs`, `src/timer.rs` | Reading numbers, picture comparison, countdown |
 | `src/slots.rs` | Finding slots by their edges and by their pictures |
+| `src/boss.rs`, `src/panel.rs` | Boss debuffs: finding the bar and its icons, the panel above it |
 | `src/item.rs`, `src/render.rs`, `src/layout.rs` | One overlay, its drawing, groups |
 | `src/grabber.rs`, `src/surface.rs` | Screen copies |
 | `src/update.rs` | Version check at start |

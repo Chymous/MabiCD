@@ -157,7 +157,11 @@ impl Ui {
         let to_canvas = |x: i32, y: i32| area.min + egui::vec2((x - screen.x) as f32 * f, (y - screen.y) as f32 * f);
 
         // Where every overlay is, the same way the engine places them.
-        let trackers: Vec<Tracker> = self.profile.trackers.iter().filter(|t| t.enabled).cloned().collect();
+        let trackers: Vec<Tracker> = {
+            // Those in the panel above the boss's bar have no place of their own.
+            let in_panel = self.profile.boss.panel;
+            self.profile.trackers.iter().filter(|t| t.enabled && !(t.boss && in_panel)).cloned().collect()
+        };
         let icon = |t: &Tracker| {
             let (w, h) = t.shown_size();
             render::icon_size(w, h, t.display.scale)
@@ -357,9 +361,10 @@ impl Ui {
 
     /// Selects every group and every shown overlay that isn't in one.
     fn select_all(&mut self) {
-        let groups: Vec<u64> = self.profile.groups.iter().map(|g| g.id).collect();
+        let in_panel = self.profile.boss.panel;
+        let groups: Vec<u64> = self.profile.groups.iter().filter(|g| !in_panel || !self.profile.trackers.iter().any(|t| t.boss && t.display.group == g.id)).map(|g| g.id).collect();
         let mut all: Vec<Pick> = groups.iter().map(|g| Pick::Group(*g)).collect();
-        all.extend(self.profile.trackers.iter().filter(|t| t.enabled && !groups.contains(&t.display.group)).map(|t| Pick::Skill(t.id)));
+        all.extend(self.profile.trackers.iter().filter(|t| t.enabled && !(t.boss && in_panel) && !groups.contains(&t.display.group)).map(|t| Pick::Skill(t.id)));
         self.layout.selected = all;
     }
 

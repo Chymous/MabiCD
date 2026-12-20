@@ -1,11 +1,13 @@
 //! One tracker at runtime: its capture buffer, detector, countdown and overlay window.
 use crate::{
+    boss,
     detect::{classify, diff_percent, Detector},
     digits::{Reader, MARGIN},
     engine::create_window,
     grabber::Grabber,
     model::{decode_bytes, decode_rgb, encode_rgb, Content, Display, Rect, Show, State, Tracker},
     render::{self, Look},
+    slots::Image,
     surface::Surface,
     timer::{self, Countdown},
     win::{self, wide},
@@ -105,6 +107,24 @@ fn strip_for(cfg: &Tracker) -> Surface {
     Surface::new(a.w, a.h)
 }
 
+/// How long a debuff must be gone from the boss before it counts as missing.
+const DEBUFF_GONE_MS: u64 = 600;
+/// Solid and without a number of seconds for this long: it was renewed. Near its end an
+/// icon fades in and out, once every 0.6 seconds.
+const RENEWED_MS: u64 = 1500;
+/// An icon that isn't found by its colours is looked for by brightness this often.
+const ALIKE_MS: u64 = 1000;
+/// It must look the same this much later to become the stored picture.
+const LEARN_MS: u64 = 400;
+/// From this many seconds on, icons fade.
+const FADES_FROM: f32 = 9.0;
+/// How solid an icon is at most while it fades.
+const FADING: f32 = 0.75;
+/// Without a health bar for this long, there is no boss and so nothing is missing.
+const NO_BOSS_MS: u64 = 1000;
+/// Debuffs are looked for this often; a search along the whole row costs about 1 ms.
+const BOSS_SCAN_MS: u64 = 200;
+
 thread_local!(static TIME: crate::buff_time::TimeReader = crate::buff_time::TimeReader::default());
 
 /// A new look must stay this long to be learned.
@@ -168,6 +188,55 @@ fn most_alike(img: &Surface, tpl: &[u8], w: i32, h: i32, xs: (i32, i32), near: i
         }
     }
     best
+}
+
+/// Finds out whether the boss's bar shows debuffs at all, and tells the trackers. Until it
+/// has, "everything is missing" would be wrong on bosses like Zebach.
+#[derive(Default)]
+pub struct BarShows {
+    yes: bool,
+    looked: Option<Instant>,
+    /// Looks in a row with an icon, tracked or not.
+    hits: u32,
+}
+
+impl BarShows {
+    pub fn update(&mut self, items: &mut [Item], now: Instant) -> bool {
+        let here = |i: &Item| i.cfg.boss && i.cfg.enabled && i.boss_here(now);
+        if !items.iter().any(here) {
+            *self = Self::default();
+        } else if !self.yes {
+            self.yes = items.iter().any(|i| here(i) && i.active());
+            // One that isn't tracked counts too. Looking for any icon costs more, so not often.
+            if !self.yes && self.looked.is_none_or(|t| now - t >= Duration::from_secs(1)) {
+                self.looked = Some(now);
+                let any = items.iter().find(|i| here(i)).is_some_and(|i| {
+                    let img = Image { px: i.strip.bytes(), w: i.strip.w, h: i.strip.h };
+                    boss::find_bar(&img).is_some_and(|b| !boss::icons(&img, b).is_empty())
+                });
+                self.hits = if any { self.hits + 1 } else { 0 };
+                self.yes = self.hits >= 2;
+            }
+        }
+        items.iter_mut().filter(|i| i.cfg.boss).for_each(|i| i.boss_shows = self.yes);
+        self.yes
+    }
+}
+
+/// The seconds written under an icon of the boss's row, whose picture is `s` wide.
+fn seconds_below(img: &Image, x: i32, y: i32, s: i32) -> Option<f32> {
+    use crate::buff_time::LINE_H;
+    // In the game's normal size, the picture is 14 wide and the text's line 15 below its top.
+    const SIZE: i32 = 14;
+    let f = s as f32 / SIZE as f32;
+    let px = |v: i32| (v as f32 * f).round() as i32;
+    let (x0, y0, w, h) = (x - px(2), y + px(15), px(SIZE + 4), px(LINE_H));
+    if x0 < 0 || x0 + w > img.w || y0 + h > img.h {
+        return None;
+    }
+    let cut: Vec<u8> = (y0..y0 + h).flat_map(|y| img.px[((y * img.w + x0) * 4) as usize..][..(w * 4) as usize].iter().copied()).collect();
+    let cut = if s == SIZE { cut } else { render::resize(&cut, w, h, SIZE + 4, LINE_H) };
+    TIME.with(|t| t.read_plain(&cut, SIZE + 4, 0, 0, SIZE + 4))
 }
 
 fn chosen_picture(cfg: &Tracker) -> Option<Vec<u8>> {
@@ -244,6 +313,20 @@ pub struct Item {
     steady: u32,
     /// A buff first looked gone at this moment.
     gone_since: Option<Instant>,
+    /// The boss's health bar was last seen at this moment.
+    boss_seen: Option<Instant>,
+    boss_scanned: Option<Instant>,
+    /// This boss's bar has shown debuffs. Some bosses' bars never do.
+    pub boss_shows: bool,
+    /// Where the boss's bar is, in profile coordinates.
+    pub boss_bar: Rect,
+    /// The row of the icons, from the top of the bar, and when this debuff was last in it.
+    boss_row: Option<(i32, Instant)>,
+    /// Last search by brightness, and where that found it.
+    alike_at: Option<Instant>,
+    alike: Option<(i32, i32, Instant)>,
+    /// When it last showed seconds or faded.
+    ending: Option<Instant>,
     /// Buffs searched for in the buff window: that window's column around the icon.
     strip: Surface,
     /// The last time read, as logged.
@@ -284,6 +367,14 @@ impl Item {
             previous: vec![],
             steady: 0,
             gone_since: None,
+            boss_seen: None,
+            boss_scanned: None,
+            boss_shows: false,
+            boss_bar: Rect::default(),
+            boss_row: None,
+            alike_at: None,
+            alike: None,
+            ending: None,
             shown: chosen_picture(&cfg),
             strip: strip_for(&cfg),
             candidate: None,
@@ -325,7 +416,7 @@ impl Item {
         if cfg.search != self.cfg.search || size != (old.w, old.h) {
             self.strip = strip_for(&cfg);
         }
-        if r != old || cfg.search != self.cfg.search || cfg.baseline != self.cfg.baseline || cfg.mask != self.cfg.mask || cfg.ended_picture != self.cfg.ended_picture || cfg.by_number() != self.cfg.by_number() || cfg.kind != self.cfg.kind {
+        if r != old || cfg.search != self.cfg.search || cfg.boss != self.cfg.boss || cfg.baseline != self.cfg.baseline || cfg.mask != self.cfg.mask || cfg.ended_picture != self.cfg.ended_picture || cfg.by_number() != self.cfg.by_number() || cfg.kind != self.cfg.kind {
             self.base = decode_rgb(&cfg.baseline, r);
             self.ended_look = decode_rgb(&cfg.ended_picture, r);
             self.mask = decode_bytes(&cfg.mask, (r.w * r.h) as usize);
@@ -347,6 +438,8 @@ impl Item {
         self.partial = false;
         self.number = None;
         self.ended = None;
+        self.gone_since = None;
+        (self.boss_row, self.ending, self.alike) = (None, None, None);
     }
 
     /// The active phase ended and is worth pointing out.
@@ -460,6 +553,39 @@ impl Item {
         self.cfg.display.missing_flash && self.missing()
     }
 
+    /// The boss's health bar is on screen. A scan may miss it once.
+    pub fn boss_here(&self, now: Instant) -> bool {
+        self.boss_seen.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(BOSS_SCAN_MS * 2 + 100))
+    }
+
+    #[cfg(test)]
+    pub fn feed_boss(&mut self, px: &[u8], now: Instant) {
+        self.strip.bytes_mut().copy_from_slice(px);
+        if self.scan_boss(now).is_some() && !self.active() {
+            self.timer.end(now);
+        }
+        if self.active() && !self.timer.running() {
+            self.timer.begin(now, None);
+        }
+        if let Some(v) = self.number.filter(|_| self.active()) {
+            self.timer.reading(now, v + 1.0, false);
+        }
+    }
+
+    /// For the panel above the boss's bar: missing or about to run out.
+    pub fn boss_entry(&self, now: Instant) -> Option<crate::panel::Entry> {
+        if !self.cfg.enabled || !self.boss_shows || !self.boss_here(now) {
+            return None;
+        }
+        let ending = self.active() && self.timer.due(now, self.cfg.alert.before_s);
+        if !self.missing() && !ending {
+            return None;
+        }
+        let icon = self.shown.clone().or_else(|| self.base.clone())?;
+        let left = ending.then(|| self.timer.remaining(now).unwrap_or(0.0) as u32);
+        Some(crate::panel::Entry { name: self.cfg.name.clone(), icon, size: self.cfg.shown_size(), left })
+    }
+
     /// Its overlay changes by itself, so it must be redrawn often.
     pub fn animating(&self) -> bool {
         (self.active() && self.timer.running()) || self.blinking()
@@ -477,10 +603,112 @@ impl Item {
 
     /// A buff on the Buffs page: finds its line in the buff window's column.
     fn scan_window(&mut self, shots: &Grabber, index: usize, now: Instant) -> Option<State> {
+        if self.cfg.boss {
+            if self.boss_scanned.is_some_and(|t| now - t < Duration::from_millis(BOSS_SCAN_MS)) {
+                return None;
+            }
+            self.boss_scanned = Some(now);
+        }
         if !shots.read(index, &mut self.strip) {
             return None;
         }
-        self.scan_strip(now)
+        if self.cfg.boss { self.scan_boss(now) } else { self.scan_strip(now) }
+    }
+
+    /// A debuff on the boss. The picture of the area the boss's bar shows up in is in `strip`.
+    fn scan_boss(&mut self, now: Instant) -> Option<State> {
+        let (w, h) = (self.cfg.region.w, self.cfg.region.h);
+        let img = Image { px: self.strip.bytes(), w: self.strip.w, h: self.strip.h };
+        let icon = self.base.as_ref()?;
+        let Some(bar) = boss::find_bar(&img) else {
+            // No boss, or something covers its bar for a moment.
+            self.why = "no boss";
+            if self.boss_seen.is_none_or(|t| now - t >= Duration::from_millis(NO_BOSS_MS)) && self.det.state.is_some() {
+                self.reset();
+            }
+            return None;
+        };
+        self.boss_seen = Some(now);
+        let area = self.cfg.search.unwrap_or_default();
+        self.boss_bar = Rect { x: area.x + bar.x, y: area.y + bar.y, ..bar };
+        let d = &self.cfg.detect;
+        let confirm = d.confirm_scans;
+        let icon = Image { px: icon, w, h };
+        let solid = boss::find_icon(&img, bar, &icon, d.pixel_tolerance, d.min_percent);
+        self.diff = solid.map_or(100.0, |m| m.0);
+        let hit = solid.map(|m| (1.0, m.1, m.2)).or_else(|| {
+            let (row, at) = self.boss_row?;
+            let recent = now - at < Duration::from_millis(RENEWED_MS);
+            let y = bar.y + row;
+            boss::find_faded(&img, bar, &icon, y).filter(|_| recent).map(|f| (f.0, f.1, y))
+        });
+        // The stored picture can be off, e.g. taken from a compressed screenshot.
+        let hit = hit.or_else(|| {
+            let near = self.alike.filter(|a| now - a.2 < Duration::from_millis(ALIKE_MS));
+            if near.is_none() && self.alike_at.is_some_and(|t| now - t < Duration::from_millis(ALIKE_MS)) {
+                return None;
+            }
+            if near.is_none() {
+                self.alike_at = Some(now);
+            }
+            let found = boss::find_alike(&img, bar, &icon, near.map(|a| (a.0, a.1)));
+            self.alike = found.map(|f| (f.2, f.3, now));
+            found.map(|f| (1.0, f.2, f.3))
+        });
+        // Found, but not exactly: what is on the screen becomes the stored picture.
+        let mut learned = None;
+        if let Some((_, x, y)) = hit.filter(|h| h.0 >= 0.9 && self.diff > 2.0) {
+            let like = boss::find_alike(&img, bar, &icon, Some((x, y))).filter(|f| (f.2, f.3) == (x, y) && (0.85..1.2).contains(&f.1));
+            if like.is_some() {
+                self.grab.copy_from(&self.strip, x, y);
+                let px = self.grab.bytes();
+                match &self.candidate {
+                    Some((c, since)) if diff_percent(px, c, None, 8) < 1.0 => {
+                        if now - *since >= Duration::from_millis(LEARN_MS) {
+                            learned = Some(px.to_vec());
+                        }
+                    }
+                    _ => self.candidate = Some((px.to_vec(), now)),
+                }
+            }
+        }
+        let seen = match hit {
+            Some((strength, x, y)) => {
+                // An effect over a solid icon also spoils the exact match; that is no fading.
+                let fading = strength < FADING;
+                self.why = if fading { "fading" } else { "on the boss" };
+                self.gone_since = None;
+                self.boss_row = Some((y - bar.y, now));
+                let number = seconds_below(&img, x, y, w);
+                if number.is_some() || fading {
+                    self.ending = Some(now);
+                    // Fading without a readable number: the last 10 seconds have begun.
+                    self.number = number.or(self.number).or(Some(FADES_FROM));
+                } else if self.ending.is_none_or(|t| now - t >= Duration::from_millis(RENEWED_MS)) {
+                    self.number = None;
+                    self.timer.forget();
+                }
+                if !fading {
+                    self.grab.copy_from(&self.strip, x, y);
+                }
+                State::Match
+            }
+            None => {
+                self.why = "not on the boss";
+                let since = *self.gone_since.get_or_insert(now);
+                if now - since < Duration::from_millis(DEBUFF_GONE_MS) {
+                    return None;
+                }
+                State::Differ
+            }
+        };
+        if let Some(px) = learned {
+            self.cfg.baseline = encode_rgb(&px);
+            self.base = Some(px);
+            self.candidate = None;
+            self.new_baseline = true;
+        }
+        self.det.update(Some(seen), confirm)
     }
 
     /// The buff window picture is in `strip`.
@@ -629,6 +857,10 @@ impl Item {
     /// Decides what the overlay looks like now; None = not shown.
     /// `ahead` makes up for the delay between the game and the screen picture.
     pub fn view(&mut self, edit: bool, now: Instant, ahead: Duration) -> Option<View> {
+        // Without the boss's health bar there is nothing to say, whatever the settings are.
+        if self.cfg.boss && !edit && !(self.boss_shows && self.boss_here(now)) {
+            return None;
+        }
         let d = &self.cfg.display;
         let active = self.active();
         let total = Duration::from_millis(d.flash_ms);
@@ -660,7 +892,7 @@ impl Item {
             ended_for: self.ended.map(|t| now.saturating_duration_since(t).as_secs_f32()),
             blink: if alarm { blink(now) } else { 0.0 },
             alarm,
-            like_game: self.cfg.by_number(),
+            like_game: self.cfg.by_number() || self.cfg.boss,
         };
         let (mut look, text, mut zoom) = style(d, &phase);
         if edit {
@@ -888,6 +1120,172 @@ mod tests {
         assert_eq!(at(&mut it, 31), None, "turned off");
     }
 
+    /// Recorded in game: a boss with twelve debuffs. The order of the icons doesn't matter,
+    /// and without a boss nothing is missing.
+    #[test]
+    fn a_debuff_is_missing_only_while_there_is_a_boss() {
+        use crate::boss::{self, tests as b};
+        let full = b::boss();
+        let bar = boss::find_bar(&b::img(&full)).unwrap();
+        let icons = boss::icons(&b::img(&full), bar);
+        let mine = icons[6];
+        let mut t = Tracker { kind: crate::model::Kind::Buff, watch: crate::model::Watch::Picture, boss: true, ..Tracker::default() };
+        (t.region, t.search) = (mine, Some(Rect { x: 0, y: 0, w: b::W, h: b::H }));
+        t.baseline = encode_rgb(&b::cut(&full, mine));
+        let mut it = Item::new(t, false);
+        let mut gone = full.clone();
+        b::wipe(&mut gone, mine.x - 2, mine.x + 16);
+        // The first two fell off and the rest moved left.
+        let mut moved = full.clone();
+        for y in 48..82 {
+            for x in 28..500 {
+                let (to, from) = (((y * b::W + x) * 4) as usize, ((y * b::W + x + 36) * 4) as usize);
+                moved.copy_within(from..from + 4, to);
+            }
+        }
+        let none = vec![90u8; full.len()];
+        let start = Instant::now();
+        let mut run = |px: &[u8], from: u64, to: u64| {
+            for ms in (from..to).step_by(100) {
+                it.strip.bytes_mut().copy_from_slice(px);
+                it.scan_boss(start + Duration::from_millis(ms));
+            }
+            (it.det.state, it.missing())
+        };
+        use State::*;
+        assert_eq!(run(&none, 0, 2000), (None, false), "no boss yet");
+        assert_eq!(run(&full, 2000, 3000), (Some(Match), false));
+        assert_eq!(run(&moved, 3000, 5000), (Some(Match), false), "moved along the row");
+        assert_eq!(run(&gone, 5000, 5500), (Some(Match), false), "a blink");
+        assert_eq!(run(&gone, 5500, 7000), (Some(Differ), true), "gone");
+        assert_eq!(run(&full, 7000, 7500), (Some(Match), false), "back");
+        assert_eq!(run(&gone, 7500, 9500), (Some(Differ), true));
+        assert_eq!(run(&none, 9500, 10000), (Some(Differ), true), "bar covered for a moment");
+        assert_eq!(run(&none, 10000, 11500), (None, false), "boss dead");
+        assert_eq!(run(&gone, 11500, 13500), (Some(Differ), true), "next boss, not on it yet");
+    }
+
+    /// Stored pictures with washed-out colours, as from a compressed screenshot.
+    #[test]
+    fn a_poor_picture_is_replaced_by_what_is_on_screen() {
+        use crate::boss::{self, tests as b};
+        let full = b::boss();
+        let icons = boss::icons(&b::img(&full), boss::find_bar(&b::img(&full)).unwrap());
+        let start = Instant::now();
+        for (k, r) in icons.iter().enumerate() {
+            let real = b::cut(&full, *r);
+            let poor: Vec<u8> = real
+                .chunks_exact(4)
+                .flat_map(|p| {
+                    let y = p[0] as f32 * 0.114 + p[1] as f32 * 0.587 + p[2] as f32 * 0.299;
+                    let c = |v: u8| (y + (v as f32 - y) * 0.2) as u8;
+                    [c(p[0]), c(p[1]), c(p[2]), 255]
+                })
+                .collect();
+            let mut t = Tracker { kind: crate::model::Kind::Buff, watch: crate::model::Watch::Picture, boss: true, region: *r, ..Tracker::default() };
+            (t.search, t.baseline) = (Some(Rect { x: 0, y: 0, w: b::W, h: b::H }), encode_rgb(&poor));
+            let mut without = full.clone();
+            b::wipe(&mut without, r.x - 2, r.x + 16);
+            // Not on the boss: nothing else may be taken for it, or learned.
+            let mut it = Item::new(t, false);
+            for ms in (0..4000).step_by(200) {
+                it.feed_boss(&without, start + Duration::from_millis(ms));
+            }
+            assert!(it.missing() && it.base.as_deref() == Some(&poor[..]), "icon {k} without it: {} {:?}", it.why, it.det.state);
+            for ms in (4000..6400).step_by(200) {
+                it.feed_boss(&full, start + Duration::from_millis(ms));
+            }
+            assert!(it.active() && it.new_baseline, "icon {k}: {} {:?}", it.why, it.det.state);
+            assert_eq!(it.base.as_deref(), Some(&real[..]), "icon {k}");
+            assert_eq!(it.diff, 0.0, "icon {k} is now found exactly");
+        }
+    }
+
+    #[test]
+    fn a_bar_without_debuffs_says_nothing() {
+        use crate::boss::{self, tests as b};
+        let full = b::boss();
+        let icons = boss::icons(&b::img(&full), boss::find_bar(&b::img(&full)).unwrap());
+        let mut empty = full.clone();
+        b::wipe(&mut empty, 22, 500);
+        let mut not_mine = full.clone();
+        b::wipe(&mut not_mine, icons[6].x - 2, icons[6].x + 16);
+        let item = || {
+            let mut t = Tracker { kind: crate::model::Kind::Buff, watch: crate::model::Watch::Picture, boss: true, ..Tracker::default() };
+            (t.region, t.search) = (icons[6], Some(Rect { x: 0, y: 0, w: b::W, h: b::H }));
+            t.baseline = encode_rgb(&b::cut(&full, icons[6]));
+            t.display.show = Show::Always;
+            [Item::new(t, false)]
+        };
+        let start = Instant::now();
+        let run = |items: &mut [Item], s: &mut BarShows, px: &[u8], from: u64, to: u64| {
+            let mut now = start;
+            for ms in (from..to).step_by(200) {
+                now = start + Duration::from_millis(ms);
+                items[0].feed_boss(px, now);
+                s.update(items, now);
+            }
+            (items[0].boss_entry(now).is_some(), items[0].view(false, now, Duration::ZERO).is_some())
+        };
+        let (mut it, mut s) = (item(), BarShows::default());
+        assert_eq!(run(&mut it, &mut s, &empty, 0, 20_000), (false, false), "like Zebach: never any debuff");
+        assert_eq!(run(&mut it, &mut s, &not_mine, 20_000, 24_000), (true, true), "another debuff is on it, so this one is missing");
+        assert_eq!(run(&mut it, &mut s, &empty, 24_000, 26_000), (true, true), "all ran out");
+        let none = vec![90u8; full.len()];
+        assert_eq!(run(&mut it, &mut s, &none, 26_000, 28_000), (false, false), "boss gone");
+        assert_eq!(run(&mut it, &mut s, &empty, 28_000, 34_000), (false, false), "the next boss starts over");
+    }
+
+    /// Recorded in game, five frames a second: the last two seconds of a debuff that fades in
+    /// and out, next to one without a time. The bar's right part is left out.
+    #[test]
+    fn a_debuff_fades_counts_down_and_is_gone() {
+        const DATA: &[u8] = include_bytes!("../tests/data/boss_debuff_ends.rgb");
+        let (part, w, h) = (260usize, 530, 80);
+        let frames: Vec<Vec<u8>> = DATA
+            .chunks_exact(part * h as usize * 3)
+            .map(|f| f.chunks_exact(part * 3).flat_map(|row| (0..w).flat_map(|x| { let p = &row[x.min(part - 1) * 3..]; [p[2], p[1], p[0], 255] })).collect())
+            .collect();
+        let item = |slot: i32| {
+            let r = Rect { x: 16 + 18 * slot, y: 5, w: 14, h: 14 };
+            let px: Vec<u8> = (r.y..r.y + r.h).flat_map(|y| frames[0][((y * w as i32 + r.x) * 4) as usize..][..56].to_vec()).collect();
+            let t = Tracker { kind: crate::model::Kind::Buff, watch: crate::model::Watch::Picture, boss: true, region: r, search: Some(Rect { x: 0, y: 0, w: w as i32, h }), baseline: encode_rgb(&px), ..Tracker::default() };
+            Item::new(t, false)
+        };
+        let (mut dagger, mut flask) = (item(9), item(10));
+        let start = Instant::now();
+        let (mut read, mut faded) = (vec![], 0);
+        for (i, f) in frames.iter().enumerate() {
+            let now = start + Duration::from_millis(i as u64 * 200);
+            for it in [&mut dagger, &mut flask] {
+                it.strip.bytes_mut().copy_from_slice(f);
+                it.scan_boss(now);
+            }
+            faded += (dagger.why == "fading") as i32;
+            if let Some(v) = dagger.number.filter(|v| read.last() != Some(v)) {
+                read.push(v);
+            }
+            let t = 41.6 + i as f32 * 0.2;
+            if t < 44.3 && i > 0 {
+                assert!(dagger.active(), "{t} s: still on the boss, {}", dagger.why);
+            }
+            assert!(!flask.missing() && flask.number.is_none(), "{t} s: the other one stays");
+        }
+        assert_eq!(read, [2.0, 1.0, 0.0]);
+        assert!(faded >= 3, "seen fading {faded} times");
+        assert!(dagger.missing(), "gone in the end");
+        // Renewed before it ran out: it no longer counts down.
+        let end = start + Duration::from_secs(10);
+        flask.timer.begin(end, None);
+        flask.timer.reading(end, 5.0, false);
+        (flask.number, flask.ending) = (Some(4.0), Some(end));
+        for (ms, left) in [(400, true), (1800, false)] {
+            let now = end + Duration::from_millis(ms);
+            flask.scan_boss(now);
+            assert_eq!((flask.number.is_some(), flask.timer.remaining(now).is_some()), (left, left), "{ms} ms later");
+        }
+    }
+
     /// Recorded in game: the top of the buff window while Berserker's Fury runs. Its line
     /// is found, its time read, and the inventory lying over it changes nothing.
     #[test]
@@ -938,5 +1336,71 @@ fn replay_frames_from_files() {
             it.scan_strip(now + Duration::from_secs(k as u64));
             eprintln!("{} frame {k}: {:?} read {:?} line y {} ({})", t.name, it.det.state, it.number, it.cfg.region.y - s.y, it.why);
         }
+    }
+}
+
+/// Development aid: MABI_BOSS=<600x160 RGB frames, ten a second> [MABI_SCALE=1.5]
+/// cargo test --release replay_boss -- --ignored --nocapture
+#[cfg(test)]
+#[test]
+#[ignore]
+fn replay_boss_video() {
+    let Some(f) = std::env::var_os("MABI_BOSS") else { return };
+    let scale: f32 = std::env::var("MABI_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0);
+    let (w0, h0) = (600, 160);
+    let (w, h) = ((w0 as f32 * scale) as i32, (h0 as f32 * scale) as i32);
+    let data = std::fs::read(f).unwrap();
+    let frames: Vec<Vec<u8>> = data
+        .chunks_exact((w0 * h0 * 3) as usize)
+        .step_by(2)
+        .map(|f| {
+            let px: Vec<u8> = f.chunks_exact(3).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+            if scale == 1.0 { px } else { render::resize(&px, w0, h0, w, h) }
+        })
+        .collect();
+    let icons_at = |s: f32| {
+        let img = Image { px: &frames[(s * 5.0) as usize], w, h };
+        boss::find_bar(&img).map(|b| boss::icons(&img, b)).unwrap_or_default()
+    };
+    let unseen = frames.iter().filter(|f| boss::find_bar(&Image { px: f, w, h }).is_none()).count();
+    let names = ["Sword Down", "Wand Down", "Burning", "Frostfire", "Doll", "Hammer", "Sparkle", "Runner", "Crescent", "Dagger", "Flask", "Sword Plus", "Split Shield"];
+    let (all, claw) = (icons_at(24.0), icons_at(47.0));
+    eprintln!("scale {scale}: bar not seen in {unseen} of {} frames, {} and {} icons of {:?} px", frames.len(), all.len(), claw.len(), all.first().map(|r| r.w));
+    let mut picks: Vec<(&str, f32, Rect)> = names.iter().zip(&all).map(|(n, r)| (*n, 24.0, *r)).collect();
+    picks.extend(claw.last().map(|r| ("Claw", 47.0, *r)));
+    let start = Instant::now();
+    for (name, s, r) in picks {
+        let from = &frames[(s * 5.0) as usize];
+        let px: Vec<u8> = (r.y..r.y + r.h).flat_map(|y| from[((y * w + r.x) * 4) as usize..][..(r.w * 4) as usize].to_vec()).collect();
+        let mut t = Tracker { name: name.into(), kind: crate::model::Kind::Buff, watch: crate::model::Watch::Picture, boss: true, region: r, search: Some(Rect { x: 0, y: 0, w, h }), baseline: encode_rgb(&px), ..Tracker::default() };
+        t.alert.before_s = 10.0;
+        let mut it = Item::new(t, false);
+        let (mut line, mut last, mut read, mut warned) = (String::new(), None, vec![], false);
+        for (i, f) in frames.iter().enumerate() {
+            let (s, now) = (i as f32 / 5.0, start + Duration::from_millis(i as u64 * 200));
+            it.strip.bytes_mut().copy_from_slice(f);
+            if it.scan_boss(now).is_some() && !it.active() {
+                it.timer.end(now);
+            }
+            if it.active() && !it.timer.running() {
+                it.timer.begin(now, None);
+            }
+            if let Some(v) = it.number.filter(|_| it.active()) {
+                it.timer.reading(now, v + 1.0, false);
+                if read.last() != Some(&v) {
+                    read.push(v);
+                }
+            }
+            if it.det.state != last {
+                last = it.det.state;
+                line += &format!("  {s:.1}s {}", match last { None => "no boss", Some(State::Match) => "ON", _ => "MISSING" });
+            }
+            let due = it.active() && it.timer.due(now, 10.0);
+            if due != warned {
+                warned = due;
+                line += &format!("  {s:.1}s {}", if due { "RUNNING OUT" } else { "(over)" });
+            }
+        }
+        eprintln!("{:<13}{line}{}", it.cfg.name, if read.is_empty() { String::new() } else { format!("\n              read {read:?}") });
     }
 }
